@@ -37,8 +37,16 @@ One run of the checker settles one part. The part decides two names in the solve
 | `Problem` | `solution` | `SOLUTION.md` |
 | `UpperBound` | `solution_UpperBound` | `SOLUTION_UpperBound.md` |
 
-`status` is `submitted`, `review`, `open`, `superseded` or `withdrawn`. Only `open` takes solutions.
-A problem that has not been admitted by an editor (`submitted`) is not public: the API answers 404.
+### Problems that are not public yet
+
+The author of a problem can have a solution checked before anybody else sees either. For this the
+registry gives them the name `draft-` followed by 24 hex digits, with the version `v0`:
+`draft-0123456789abcdef01234567v0`. It works in both addresses above, with the status `draft`, and in
+results. The name cannot be guessed, and only the author gets it. Once the problem is open, the
+name stops working (`409`) and the message gives the permanent number.
+
+`status` is `review`, `open`, `superseded` or `withdrawn`. Only `open` takes solutions. A problem that
+no editor has accepted yet is not public: the API answers 404.
 
 ## Results: checker to registry
 
@@ -61,13 +69,14 @@ The body is at most 1 MiB:
       "proof_sha256": "<64 hex>",            // null unless proved or disproved
       "proof_bytes": 123456,                 // likewise
       "explanation": "# ...",                // the solver's text, at most 200 KiB, else null
-      "steps": [                             // the theorems named under Key steps, else null
+      "steps": [                             // the main theorems of the proof, else null
         {
           "name": "solution",
           "uses": ["key_lemma"],             // other steps it rests on, from the checked proof
           "file": "Solution.lean",           // these three come from the source text, or are null
           "line": 12,
-          "source": "theorem solution : ¬ CTRL0001.Problem"
+          "source": "theorem solution : ¬ CTRL0001.Problem",
+          "doc": "Two matrices ..."         // the comment `/-- -/` above it, or null
         }
       ],
       "solution": "import Problem\n...",     // the text of Solution.lean, else null
@@ -75,9 +84,15 @@ The body is at most 1 MiB:
       "checker": { "version": "0.1.0", "lean": "v4.37.1", "mathlib": "v4.37.1" }
     }
 
-`steps` has at most 50 entries in the author's order and always includes the final theorem. `uses`
-is computed from the exported proof, also through theorems that are not steps. `source` is at most
-4000 characters and only shows readers what the file says. So does `solution`, which is null if the
+`explanation` may begin with front matter between two lines `---`. Of YAML it uses only `field: value`,
+`field: [a, b]`, and a field followed by lines `- value`. Every field is optional, and unknown fields
+are ignored. The checker only requires some text besides it.
+
+`steps` holds the theorems that the front matter names under `steps`, or else those that
+`Solution.lean` states and the proof uses. It has at most 50 entries and always includes the final
+theorem. `uses`
+is computed from the exported proof, also through theorems that are not steps. `source` and `doc` are
+at most 4000 characters each and only show readers what the file says. So does `solution`, which is null if the
 file is over 200 KiB.
 
 Reason codes: `missing_file`, `bad_explanation`, `build_failed`, `wrong_statement`,
@@ -111,6 +126,19 @@ new certificate, `200` with the same body if this repository, commit, problem ve
 already have one, `202` with `{"recorded": true}` for `rejected` and `error`, which are never published,
 `400` for a malformed body, `401` for steps 1 and 2, `403` for steps 3 to 5 and 8, `409` for steps
 6 and 7, `503` if GitHub's keys cannot be read. A retry needs a new token. Errors are `{"error": {"code": "...", "message": "..."}}`.
+
+### Results for a draft
+
+The same checks apply to a `certify` result whose `problem` is a draft, with two differences. The
+repository may be private. And the token's `actor_id` must be the GitHub account linked to the author
+of the problem (`403` otherwise). The answer is `201`, or `200` for a repeated commit, with
+
+    {"certificate": {"id": "CERT-...v1", "status": "held", ...}, "proof_upload": "..."}
+
+The registry holds the result privately. When an editor opens the problem with the same Lean text,
+it becomes an ordinary certificate with this number and the time at which it was received. The
+repository has to be public by then. A held result that is published more than seven days after
+that gets the later time. A recheck is possible once the certificate is public.
 
 ### Rechecks
 

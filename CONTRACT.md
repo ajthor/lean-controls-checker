@@ -1,63 +1,72 @@
 # Contract for solvers
 
-You prove or disprove a registered problem in your own public GitHub repository. Your repository
-needs three files at the top level.
+The words "must", "must not" and "may" are meant literally. The checker rejects a solution that breaks
+a "must".
 
-## 1. `Solution.lean`
+## 1. Repository
+
+1. The repository must be on GitHub.
+2. The repository must be public. (Exception: a solution to your own unpublished problem, below.)
+3. The repository must contain `Solution.lean`, `SOLUTION.md` and a workflow file that calls the checker.
+4. Supporting Lean files must be in the folder `Solution/`.
+5. The Lean files must not be symbolic links.
+
+Your lakefile, manifest, toolchain and any `Problem.lean` are ignored.
+
+## 2. `Solution.lean`
 
     import Problem
 
     theorem solution : CTRL0001.Problem := by
       ...
 
-or, to disprove it, `theorem solution : ¬ CTRL0001.Problem`. Use the namespace shown on the
-problem's page.
-
-- `Problem.lean` comes from the registry. If your repository has a file of that name, it is ignored.
-  So are your lakefile, toolchain and manifest. The problem's page says which Lean and Mathlib
-  releases are used.
-- Supporting files go in the folder `Solution/` and are imported as `Solution.Name`.
-- You may use Mathlib and the packages Mathlib itself needs, and nothing else. Import the parts you
-  need instead of all of Mathlib.
-- The proof may use only the axioms `propext`, `Classical.choice` and `Quot.sound`. This rules out
-  `sorry` and `native_decide`.
-- Do not start your files with the keyword `module`. Lean does not let such a file import
-  `Problem.lean`, which is an ordinary file.
+1. The file must import `Problem`, directly or through a file in `Solution/`.
+2. It must prove a theorem named `solution`.
+3. The theorem must state the registered proposition, or its negation: `¬ CTRL0001.Problem`.
+4. The files must compile with the Lean and Mathlib versions that the problem names.
+5. The files must not import any library other than Mathlib and the packages it needs.
+6. The proof must not use any axiom other than `propext`, `Classical.choice` and `Quot.sound`. This
+   excludes `sorry` and `native_decide`.
+7. The files must not begin with the keyword `module`.
 
 ### Problems with several parts
 
-Some problems ask several questions, and `Problem.lean` then has a named proposition for each. You
-may solve any of them. For a part called `UpperBound`, the theorem is `solution_UpperBound` and
-the explanation is `SOLUTION_UpperBound.md`:
+1. Each part must be checked in its own run.
+2. For a part named `UpperBound`, the theorem must be named `solution_UpperBound`.
+3. For a part named `UpperBound`, the explanation must be named `SOLUTION_UpperBound.md`.
 
-    theorem solution_UpperBound : CTRL0009.UpperBound := by
-      ...
+You may solve any of the parts, and one repository may hold several.
 
-One repository can hold several parts. Each is checked in its own run and gets its own certificate,
-so an unfinished part does not hold back a finished one, as long as every file compiles.
+## 3. `SOLUTION.md`
 
-## 2. `SOLUTION.md`
+The human-readable part.
 
-An explanation for people. It is shown with your solution, marked as not verified by Lean.
+1. The file must be Markdown and must explain the proof. Its structure is up to you.
+2. The file must not be larger than 200 KB.
 
-    # Title
+It may begin with front matter. Every field is optional:
 
-    Authors: Ada Example, Ben Example
-    License: Apache-2.0
-    AI use: none
+    ---
+    title: The product of two stable matrices need not be stable
+    authors:
+      - Ada Example
+      - Ben Example
+    license: Apache-2.0
+    ---
 
-    ## What is shown
-    ## Main idea
-    ## Key steps
-    - `name_of_a_theorem`: what it says and why it matters.
-    - `solution`: how the steps combine.
-    ## Earlier work
-    ## Limitations
+| Field | Content | If left out |
+|---|---|---|
+| `title` | Title of the solution | "Solution to" and the problem's number |
+| `authors` | One name or a list | The repository's name |
+| `license` | License of your files | "Not stated" |
+| `ai-use` | AI tools used, and for what | "Not stated" |
+| `paper` | Related papers, for example `arXiv:2612.01234` | None |
+| `steps` | Names of the main theorems, in order | The theorems in `Solution.lean` |
 
-A line `Paper: arXiv:2612.01234` or `Paper: hexagon:2612.00154` may follow, if the work is also written
-up there. Every section needs text. Each theorem listed under Key steps must be used in the final proof.
+Other fields are ignored, and so are steps that the proof does not use. The comment `/-- ... -/` above
+a theorem is shown as its description.
 
-## 3. `.github/workflows/certify.yml`
+## 4. `.github/workflows/certify.yml`
 
     name: certify
     on: workflow_dispatch
@@ -75,6 +84,13 @@ for each under its own name.
 
 Start it by hand from the Actions tab. There is no key to set up. `id-token: write` lets GitHub sign
 the result. It gives no access to your account or repository.
+
+### Solving a problem that you are posting yourself
+
+You can have your solution checked before the problem is public. Its page in your account gives you a
+private name to use in place of the number, like `problem: draft-0123456789abcdef01234567v0`. Run the
+check from the GitHub account that is linked there. Your repository may stay private until the problem
+opens, and then has to be public. Afterwards, write the permanent number in the file.
 
 ## What you get back
 

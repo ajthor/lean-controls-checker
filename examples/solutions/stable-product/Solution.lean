@@ -6,12 +6,14 @@ open Matrix Filter Topology
 
 open CTRL0001
 
+/-- A matrix whose square is zero is stable. -/
 lemma stable_of_sq {A : Matrix (Fin 2) (Fin 2) ℝ} (h : A ^ 2 = 0) : IsStable A := by
   intro x
   refine tendsto_const_nhds.congr' ?_
   filter_upwards [eventually_ge_atTop 2] with k hk
   rw [pow_eq_zero_of_le hk h, zero_mulVec]
 
+/-- Two matrices that square to zero can have a product that grows by 4 at every step. -/
 theorem solution : ¬ CTRL0001.Problem := by
   intro h
   have hA : IsStable !![0, 2; 0, 0] := stable_of_sq (by ext i j; fin_cases i <;> fin_cases j <;> simp [pow_two, Matrix.mul_apply])

@@ -16,6 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import checker  # noqa: E402
 PRODUCT = ROOT / "examples/problems/2612.00001/v1"
 SQUARE = ROOT / "examples/problems/2612.00002/v1"
 PARTS = ROOT / "tests/parts/v1"
@@ -23,7 +25,7 @@ HONEST = ROOT / "examples/solutions/stable-product"
 SANDBOX = [] if sys.platform == "linux" and shutil.which("bwrap") else ["--no-sandbox"]
 P = "CTRL0001.Problem"
 
-EXPLANATION = (HONEST / "SOLUTION.md").read_text().replace("- `stable_of_sq`", "- `solution`")
+EXPLANATION = (HONEST / "SOLUTION.md").read_text()
 
 # Adds `solution` with a nonsense proof straight to the environment, without asking the kernel.
 UNCHECKED = f"""import Problem
@@ -45,7 +47,7 @@ EVERYTHING = ("theorem solution_Everything : ¬ CTRL0009.Everything := fun h => 
 
 
 def explains(part):
-    return {f"SOLUTION_{part}.md": EXPLANATION.replace("`solution`", f"`solution_{part}`")}
+    return {f"SOLUTION_{part}.md": EXPLANATION}
 
 
 def part_case(name, lean, *expected, files=None):
@@ -141,12 +143,15 @@ CASES = {
     "missing SOLUTION.md": Case({"SOLUTION.md": None, "Solution.lean":
                                  (HONEST / "Solution.lean").read_text()},
                                 "rejected", "missing_file"),
-    "explanation without a section": Case({
-        "SOLUTION.md": EXPLANATION.replace("## Main idea", "## Something"),
+    "explanation without text": Case({
+        "SOLUTION.md": EXPLANATION[:EXPLANATION.rindex("---") + 4],
         "Solution.lean": (HONEST / "Solution.lean").read_text()}, "rejected", "bad_explanation"),
+    "explanation without front matter": Case({
+        "SOLUTION.md": "It works.\n",
+        "Solution.lean": (HONEST / "Solution.lean").read_text()}, "disproved"),
     "explanation names an unused theorem": Case({
-        "SOLUTION.md": EXPLANATION.replace("- `solution`", "- `Nat.exists_infinite_primes`", 1),
-        "Solution.lean": (HONEST / "Solution.lean").read_text()}, "rejected", "bad_explanation"),
+        "SOLUTION.md": "---\nsteps: Nat.exists_infinite_primes\n---\nIt works.\n",
+        "Solution.lean": (HONEST / "Solution.lean").read_text()}, "disproved"),
     "part proved, with the other part solved too": part_case(
         "Sums", SUMS + EVERYTHING, "proved", files={**explains("Sums"), **explains("Everything")}),
     "part disproved, with the other part unfinished": part_case(
@@ -209,21 +214,43 @@ class Inputs(unittest.TestCase):
             (repo / "Solution").mkdir(parents=True)
             (repo / "Solution/Basic.lean").write_text(
                 "import Problem\nnamespace A\n/- theorem low : False -/\nsection\n"
-                "theorem low (n : Nat := 0) :\n    n + n = 2 * n := by omega\nend\n"
+                "/-- Doubles. -/\ntheorem low (n : Nat := 0) :\n    n + n = 2 * n := by omega\nend\n"
                 "theorem between : ∀ n : Nat, n + n = 2 * n := fun n => low n\nend A\n")
             (repo / "Solution.lean").write_text(
                 "import Solution.Basic\n"
                 "theorem solution_Sums : CTRL0009.Sums := fun n => ⟨n, A.between n⟩\n")
-            (repo / "SOLUTION_Sums.md").write_text(EXPLANATION.replace("- `solution`", "- `A.low`"))
+            (repo / "SOLUTION_Sums.md").write_text(EXPLANATION.replace("license:", "steps: [A.low]\nlicense:"))
             _, result = run("check", Path(tmp) / "out", "--problem", PARTS, "--part", "Sums",
                             "--solution", repo, *SANDBOX)
             self.assertEqual([
-                {"name": "A.low", "uses": [], "file": "Solution/Basic.lean", "line": 5,
-                 "source": "theorem low (n : Nat := 0) :\n    n + n = 2 * n"},
+                {"name": "A.low", "uses": [], "file": "Solution/Basic.lean", "line": 6,
+                 "source": "theorem low (n : Nat := 0) :\n    n + n = 2 * n", "doc": "Doubles."},
                 {"name": "solution_Sums", "uses": ["A.low"], "file": "Solution.lean", "line": 2,
-                 "source": "theorem solution_Sums : CTRL0009.Sums"}], result["steps"],
+                 "source": "theorem solution_Sums : CTRL0009.Sums", "doc": None}], result["steps"],
                 result["message"])
             self.assertEqual((repo / "Solution.lean").read_text(), result["solution"])
+
+    def test_steps_are_found_without_naming_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, result = run("check", Path(tmp) / "out", "--problem", PRODUCT, "--solution", HONEST,
+                            *SANDBOX)
+            self.assertEqual(
+                [("stable_of_sq", [], "A matrix whose square is zero is stable."),
+                 ("solution", ["stable_of_sq"], "Two matrices that square to zero can have a "
+                  "product that grows by 4 at every step.")],
+                [(s["name"], s["uses"], s["doc"]) for s in result["steps"]], result["message"])
+
+    def test_front_matter(self):
+        fields, body = checker.front_matter(
+            "---\ntitle: \"A: b # c\"\nauthors:\n  - Ada Example\n  - 'Ben'\n# note\nsteps: [a, b.c]\n"
+            "license: MIT # really\nmine:\n  deep: 1\npaper: arXiv:2612.01234\n---\n\nText\n---\n")
+        self.assertEqual({"title": ["A: b # c"], "authors": ["Ada Example", "Ben"],
+                          "steps": ["a", "b.c"], "license": ["MIT"], "mine": [],
+                          "paper": ["arXiv:2612.01234"]}, fields)
+        self.assertEqual("\nText\n---\n", body)
+        for text in ["", "Text", "---\ntitle: x\n", "\n---\ntitle: x\n---\n"]:
+            with self.subTest(text):
+                self.assertEqual(({}, text), checker.front_matter(text))
 
     def test_the_part_has_to_be_named_and_to_exist(self):
         for part, message in [([], "name one"), (["--part", "Problem"], "no part Problem"),

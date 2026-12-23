@@ -39,7 +39,8 @@ eagerReduce Nat String String.mk Char optParam autoParam semiOutParam outParam
 """.split()
 
 PART = re.compile(r"[A-Z][A-Za-z0-9]{0,49}")
-PROBLEM_ID = re.compile(r"([0-9]{4}\.[0-9]{5})(v[0-9]+(?:\.[0-9]+)?)"
+# `draft-` names a problem that its author has not published yet. The registry alone knows which.
+PROBLEM_ID = re.compile(r"([0-9]{4}\.[0-9]{5}|draft-[0-9a-f]{24})(v[0-9]+(?:\.[0-9]+)?)"
                         rf"(?:/({PART.pattern}))?")
 FILE_PART = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 LEAN_VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?")
@@ -49,10 +50,8 @@ MAX_EXPLANATION_BYTES = 200 * 1024
 MAX_SHOWN_BYTES = 200 * 1024
 MAX_STEPS = 50
 MAX_STEP_CHARS = 4000
-SECTIONS = ["What is shown", "Main idea", "Key steps", "Earlier work", "Limitations"]
 REASONS = ["missing_file", "bad_explanation", "build_failed", "wrong_statement", "forbidden_axiom",
            "kernel_rejected", "out_of_time", "out_of_memory", "internal"]
-FIELDS = ["Authors", "License", "AI use"]
 
 
 class Rejected(Exception):
@@ -434,9 +433,10 @@ def read_export(proof, steps):
     return uses
 
 
-def find_sources(solution, wanted):
-    """Where the solver's files state each theorem, and the text of the statement. This only helps
-    readers: it is read from the source, not from the checked proof."""
+def find_sources(solution, wanted=None):
+    """Where the solver's files state each theorem, the text of the statement, and the comment
+    `/-- ... -/` above it. All theorems, unless some are `wanted`. This only helps readers: it is
+    read from the source, not from the checked proof."""
     found = {}
     try:
         files = solver_files(Path(solution).resolve())
@@ -454,7 +454,7 @@ def find_sources(solution, wanted):
                 scopes.append(match[2] if match[1] == "namespace" else "")
             else:
                 name = ".".join([*filter(None, scopes), match[3]]).split(".{")[0]
-                if name not in wanted or name in found:
+                if (wanted and name not in wanted) or name in found:
                     continue
                 start = match.start(3) - len(re.search(r"(?:theorem|lemma)\s+$",
                                                        code[:match.start(3)])[0])
@@ -462,15 +462,49 @@ def find_sources(solution, wanted):
                 while end < len(code) and not (depth == 0 and code.startswith(":=", end)):
                     depth += (code[end] in "([{⟨") - (code[end] in ")]}⟩")
                     end += 1
+                above = text[:match.start()].rstrip()
+                doc = above[above.rfind("/--") + 3:-2] if above.endswith("-/") else ""
+                doc = "" if "-/" in doc or "/--" not in above else doc.strip()
                 found[name] = {"file": module.replace(".", "/") + ".lean",
                                "line": code.count("\n", 0, start) + 1,
-                               "source": text[start:end].strip()[:MAX_STEP_CHARS]}
+                               "source": text[start:end].strip()[:MAX_STEP_CHARS],
+                               "doc": doc[:MAX_STEP_CHARS] or None}
     return found
 
 
+def front_matter(text):
+    """The fields between two lines `---` at the top, each as a list of values, and the text below
+    them. Without such lines there are no fields. Reads the simple part of YAML: `field: value`,
+    `field: [a, b]`, and a field followed by lines `- value`. The registry reads it the same way."""
+    lines = text.split("\n")
+    marks = [i for i, line in enumerate(lines) if line.rstrip() == "---"]
+    if len(marks) < 2 or marks[0] != 0:
+        return {}, text
+
+    def plain(value):
+        value = value.strip()
+        quoted = re.fullmatch(r"([\"'])(.*)\1\s*(?:#.*)?", value)
+        return quoted[2] if quoted else re.sub(r"(^|\s)#.*", "", value).strip()
+
+    fields, current = {}, []
+    for line in lines[1:marks[1]]:
+        item = re.fullmatch(r"\s*-\s+(.*)", line)
+        field = re.fullmatch(r"([A-Za-z][\w-]*):(?:\s+(.*))?", line.rstrip())
+        if item:
+            current.append(plain(item[1]))
+        elif field:
+            value = plain(field[2] or "")
+            inside = re.fullmatch(r"\[(.*)\]", value)
+            current = [plain(v) for v in inside[1].split(",")] if inside else [value]
+            current = fields[field[1]] = [v for v in current if v]
+    return {name: [v for v in values if v] for name, values in fields.items()}, "\n".join(
+        lines[marks[1] + 1:])
+
+
 def explanation(problem, solution, proof):
-    """Reads the solver's explanation and the steps it names. Checks its form only, since no program
-    can tell whether it is right."""
+    """Reads the solver's explanation. Checks its form only, since no program can tell whether it is
+    right. Also returns the steps of the proof: the theorems the solver chose, or else those that
+    Solution.lean states."""
     file = problem.explanation
     path = Path(solution) / file
     if path.is_symlink() or not path.is_file():
@@ -481,29 +515,20 @@ def explanation(problem, solution, proof):
         text = path.read_text("utf-8")
     except UnicodeDecodeError:
         raise Rejected("bad_explanation", f"{file} is not UTF-8 text.")
-    for field in FIELDS:
-        if not re.search(rf"^{field}:[ \t]*\S", text, re.M):
-            raise Rejected("bad_explanation", f"{file} needs a line `{field}: ...`.")
-    pieces = re.split(r"^##[ \t]+(.+?)[ \t]*$", text, flags=re.M)
-    sections = dict(zip(pieces[1::2], pieces[2::2]))
-    for name in SECTIONS:
-        if not sections.get(name, "").strip():
-            raise Rejected("bad_explanation", f"{file} needs a section `## {name}` with text.")
-    named = re.findall(r"^\s*(?:[-*]|\d+\.)\s+`([^`\s]+)`", sections["Key steps"], re.M)
-    if not named:
-        raise Rejected("bad_explanation", "Each step under `## Key steps` starts with a theorem "
-                       f"name, as in: - `{problem.theorem}`: combines the steps above.")
-    steps = list(dict.fromkeys([*named, problem.theorem]))
-    if len(steps) > MAX_STEPS:
-        raise Rejected("bad_explanation", f"Name at most {MAX_STEPS} theorems as key steps.")
-    uses = read_export(proof, steps)
-    unused = sorted(set(steps) - set(uses))
-    if unused:
-        raise Rejected("bad_explanation", "The final proof does not use these theorems named "
-                       "under `## Key steps`: " + ", ".join(unused[:10]))
-    sources = find_sources(solution, steps)
-    nowhere = {"file": None, "line": None, "source": None}
-    return text, [{"name": s, "uses": uses[s], **sources.get(s, nowhere)} for s in steps]
+    fields, body = front_matter(text)
+    if not body.strip():
+        raise Rejected("bad_explanation", f"{file} must explain the proof.")
+    sources = find_sources(solution)
+    # Names that the proof does not use are left out. They are no reason to turn down a proof.
+    for steps in fields.get("steps", []), [s for s in sources
+                                           if sources[s]["file"] == "Solution.lean"]:
+        uses = read_export(proof, list(dict.fromkeys([*steps, problem.theorem])))
+        if len(uses) > 1:
+            break
+    steps = [s for s in dict.fromkeys([*steps, problem.theorem]) if s in uses][-MAX_STEPS:]
+    nowhere = {"file": None, "line": None, "source": None, "doc": None}
+    return text, [{"name": s, "uses": [u for u in uses[s] if u in steps],
+                   **sources.get(s, nowhere)} for s in steps]
 
 
 def main_file(solution):
