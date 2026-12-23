@@ -1,0 +1,54 @@
+# Replays a stored proof with every kernel that comes with Lean. The registry starts this for each
+# new certificate. It never sees the solver's code, only the exported proof.
+name: recheck
+
+on:
+  workflow_dispatch:
+    inputs:
+      certificate:
+        description: ID of the certificate in the registry
+        type: string
+        required: true
+
+permissions: {}
+
+env:
+  REGISTRY: https://registry.example.org   # placeholder until the site has an address
+  CERTIFICATE: ${{ inputs.certificate }}
+
+jobs:
+  recheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          path: checker
+          persist-credentials: false
+      - name: Get the certificate and its proof
+        run: |
+          case "$CERTIFICATE" in *[!A-Za-z0-9-]*|'') echo "error: bad ID" >&2; exit 1 ;; esac
+          mkdir built
+          curl -sSfL "$REGISTRY/api/certificates/$CERTIFICATE" -o certificate.json
+          curl -sSfL "$REGISTRY/api/certificates/$CERTIFICATE/proof" | gunzip > built/proof.ndjson
+          echo "$(jq -r .proof_sha256 certificate.json)  built/proof.ndjson" | sha256sum -c -
+          python3 checker/checker.py fetch --registry "$REGISTRY" --out problem \
+            --problem "$(jq -r '.problem + "/" + .part' certificate.json)"
+      - name: Get Lean and the parts of Mathlib that the problem needs
+        run: |
+          modules=$(python3 checker/checker.py imports --problem problem)
+          checker/scripts/workspace.sh $(jq -r '.lean, .mathlib' problem/problem.json) $modules
+      - name: Get the sandbox
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Judge the proof again
+        run: |
+          python3 checker/checker.py judge --kind recheck --every-kernel --problem problem \
+            --built built --out out --repository "$(jq -r .repository certificate.json)" \
+            --commit "$(jq -r .commit certificate.json)" || test -f out/result.json
+      - name: Report to the registry
+        run: checker/scripts/report.sh "$REGISTRY" out

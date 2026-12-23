@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "id": "CTRL-0002",
+  "version": "v1",
+  "namespace": "CTRL0002",
+  "lean": "v4.37.1",
+  "mathlib": "v4.37.1"
+}

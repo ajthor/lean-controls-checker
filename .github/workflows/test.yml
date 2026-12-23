@@ -1,0 +1,28 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get Lean and the parts of Mathlib that the tests need
+        run: |
+          scripts/workspace.sh v4.37.1 v4.37.1 Mathlib.Tactic.NormNum Mathlib.Tactic.FinCases \
+            Mathlib.Topology.Instances.Matrix Mathlib.Topology.Instances.Real.Lemmas
+      - name: Get the sandbox
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: python3 -m unittest discover -s tests -v
+        env:
+          CHECKER_WORKSPACE: workspace

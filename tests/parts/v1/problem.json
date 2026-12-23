@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "id": "CTRL-0009",
+  "version": "v1",
+  "namespace": "CTRL0009",
+  "parts": ["Sums", "Everything"],
+  "lean": "v4.37.1",
+  "mathlib": "v4.37.1"
+}
