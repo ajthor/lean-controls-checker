@@ -70,13 +70,15 @@ The body is at most 1 MiB:
           "source": "theorem solution : ¬ CTRL0001.Problem"
         }
       ],
+      "solution": "import Problem\n...",     // the text of Solution.lean, else null
       "sandboxed": true,
       "checker": { "version": "0.1.0", "lean": "v4.37.1", "mathlib": "v4.37.1" }
     }
 
 `steps` has at most 50 entries in the author's order and always includes the final theorem. `uses`
 is computed from the exported proof, also through theorems that are not steps. `source` is at most
-4000 characters and only shows readers what the file says.
+4000 characters and only shows readers what the file says. So does `solution`, which is null if the
+file is over 200 KiB.
 
 Reason codes: `missing_file`, `bad_explanation`, `build_failed`, `wrong_statement`,
 `forbidden_axiom`, `kernel_rejected`, `out_of_time`, `out_of_memory`, `internal`.

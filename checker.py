@@ -46,6 +46,7 @@ LEAN_VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?")
 MAX_FILES = 500
 MAX_SOURCE_BYTES = 20 * 1024 * 1024
 MAX_EXPLANATION_BYTES = 200 * 1024
+MAX_SHOWN_BYTES = 200 * 1024
 MAX_STEPS = 50
 MAX_STEP_CHARS = 4000
 SECTIONS = ["What is shown", "Main idea", "Key steps", "Earlier work", "Limitations"]
@@ -505,6 +506,14 @@ def explanation(problem, solution, proof):
     return text, [{"name": s, "uses": uses[s], **sources.get(s, nowhere)} for s in steps]
 
 
+def main_file(solution):
+    """The text of Solution.lean, for readers. None if it is too long to show."""
+    path = Path(solution) / "Solution.lean"
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_SHOWN_BYTES:
+        return None
+    return path.read_text("utf-8", "replace")
+
+
 def judge(problem, solution, built, lean, out, kind, repository, commit, every_kernel, sandbox):
     result = {
         "schema": 1, "kind": kind, "problem": problem.name, "part": problem.part,
@@ -512,6 +521,7 @@ def judge(problem, solution, built, lean, out, kind, repository, commit, every_k
         "repository": repository, "commit": commit, "verdict": "error", "reason": "internal",
         "message": "", "axioms": AXIOMS, "kernels": [], "proof_sha256": None,
         "proof_bytes": None, "explanation": None, "steps": None,
+        "solution": None,
         "sandboxed": bool(sandbox),
         "checker": {"version": VERSION, "lean": problem.lean, "mathlib": problem.mathlib},
     }
@@ -531,6 +541,7 @@ def judge(problem, solution, built, lean, out, kind, repository, commit, every_k
         verdict, kernels, sandboxed = judge_proof(problem, proof, lean, every_kernel, sandbox)
         if kind == "certify":
             result["explanation"], result["steps"] = explanation(problem, solution, proof)
+            result["solution"] = main_file(solution)
         result.update(verdict=verdict, reason=None, kernels=kernels, sandboxed=sandboxed,
                       proof_sha256=sha256(proof), proof_bytes=proof.stat().st_size)
         if proof.parent != out:

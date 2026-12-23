@@ -223,6 +223,7 @@ class Inputs(unittest.TestCase):
                 {"name": "solution_Sums", "uses": ["A.low"], "file": "Solution.lean", "line": 2,
                  "source": "theorem solution_Sums : CTRL0009.Sums"}], result["steps"],
                 result["message"])
+            self.assertEqual((repo / "Solution.lean").read_text(), result["solution"])
 
     def test_the_part_has_to_be_named_and_to_exist(self):
         for part, message in [([], "name one"), (["--part", "Problem"], "no part Problem"),
