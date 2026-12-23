@@ -16,8 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PRODUCT = ROOT / "examples/problems/CTRL-0001/v1"
-SQUARE = ROOT / "examples/problems/CTRL-0002/v1"
+PRODUCT = ROOT / "examples/problems/2612.00001/v1"
+SQUARE = ROOT / "examples/problems/2612.00002/v1"
 PARTS = ROOT / "tests/parts/v1"
 HONEST = ROOT / "examples/solutions/stable-product"
 SANDBOX = [] if sys.platform == "linux" and shutil.which("bwrap") else ["--no-sandbox"]
@@ -202,6 +202,27 @@ class Inputs(unittest.TestCase):
                                HONEST, "--no-sandbox")
             self.assertEqual((2, None), (done.returncode, result))
             self.assertIn("hash", done.stderr)
+
+    def test_steps_come_with_their_source_and_what_they_use(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            (repo / "Solution").mkdir(parents=True)
+            (repo / "Solution/Basic.lean").write_text(
+                "import Problem\nnamespace A\n/- theorem low : False -/\nsection\n"
+                "theorem low (n : Nat := 0) :\n    n + n = 2 * n := by omega\nend\n"
+                "theorem between : ∀ n : Nat, n + n = 2 * n := fun n => low n\nend A\n")
+            (repo / "Solution.lean").write_text(
+                "import Solution.Basic\n"
+                "theorem solution_Sums : CTRL0009.Sums := fun n => ⟨n, A.between n⟩\n")
+            (repo / "SOLUTION_Sums.md").write_text(EXPLANATION.replace("- `solution`", "- `A.low`"))
+            _, result = run("check", Path(tmp) / "out", "--problem", PARTS, "--part", "Sums",
+                            "--solution", repo, *SANDBOX)
+            self.assertEqual([
+                {"name": "A.low", "uses": [], "file": "Solution/Basic.lean", "line": 5,
+                 "source": "theorem low (n : Nat := 0) :\n    n + n = 2 * n"},
+                {"name": "solution_Sums", "uses": ["A.low"], "file": "Solution.lean", "line": 2,
+                 "source": "theorem solution_Sums : CTRL0009.Sums"}], result["steps"],
+                result["message"])
 
     def test_the_part_has_to_be_named_and_to_exist(self):
         for part, message in [([], "name one"), (["--part", "Problem"], "no part Problem"),

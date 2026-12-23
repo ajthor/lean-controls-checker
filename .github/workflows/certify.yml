@@ -8,7 +8,7 @@ on:
   workflow_call:
     inputs:
       problem:
-        description: Problem ID such as CTRL-0001/v1, or CTRL-0001/v1/PartName
+        description: Problem ID such as 2612.00001v1, or 2612.00001v1/PartName
         type: string
         required: true
 

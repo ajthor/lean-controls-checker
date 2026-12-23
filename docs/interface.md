@@ -6,12 +6,12 @@ here first, then in both.
 
 ## Problems: registry to checker
 
-`GET /api/problems/{id}/{version}` returns JSON. `{id}` is like `CTRL-0001` and `{version}` is like
+`GET /api/problems/{id}{version}` returns JSON. `{id}` is like `2612.00001` and `{version}` is like
 `v1` or `v2.1`.
 
     {
       "schema": 1,
-      "id": "CTRL-0001",
+      "id": "2612.00001",
       "version": "v1",
       "namespace": "CTRL0001",
       "parts": ["Problem"],
@@ -27,7 +27,7 @@ here first, then in both.
 `parts` names the propositions in the namespace that can be solved, in order. A problem with a single
 question has the one part `Problem`. A problem with several has a name for each, such as
 `["UpperBound", "Attained"]`, and none is called `Problem`. A name is a capital letter followed by at
-most 49 letters and digits. A part is written `CTRL-0001/v1/UpperBound`. The `/Problem` of a single
+most 49 letters and digits. A part is written `2612.00001v1/UpperBound`. The `/Problem` of a single
 question can be left out.
 
 One run of the checker settles one part. The part decides two names in the solver's repository:
@@ -48,7 +48,7 @@ The body is at most 1 MiB:
     {
       "schema": 1,
       "kind": "certify",                     // or "recheck"
-      "problem": "CTRL-0001/v1",
+      "problem": "2612.00001v1",
       "part": "Problem",
       "problem_sha256": "<64 hex>",
       "repository": "owner/name",
@@ -61,9 +61,22 @@ The body is at most 1 MiB:
       "proof_sha256": "<64 hex>",            // null unless proved or disproved
       "proof_bytes": 123456,                 // likewise
       "explanation": "# ...",                // the solver's text, at most 200 KiB, else null
+      "steps": [                             // the theorems named under Key steps, else null
+        {
+          "name": "solution",
+          "uses": ["key_lemma"],             // other steps it rests on, from the checked proof
+          "file": "Solution.lean",           // these three come from the source text, or are null
+          "line": 12,
+          "source": "theorem solution : ¬ CTRL0001.Problem"
+        }
+      ],
       "sandboxed": true,
       "checker": { "version": "0.1.0", "lean": "v4.37.1", "mathlib": "v4.37.1" }
     }
+
+`steps` has at most 50 entries in the author's order and always includes the final theorem. `uses`
+is computed from the exported proof, also through theorems that are not steps. `source` is at most
+4000 characters and only shows readers what the file says.
 
 Reason codes: `missing_file`, `bad_explanation`, `build_failed`, `wrong_statement`,
 `forbidden_axiom`, `kernel_rejected`, `out_of_time`, `out_of_memory`, `internal`.
@@ -120,7 +133,7 @@ registry decompresses it as a stream and refuses anything whose SHA-256 is not t
 `GET` on the same address returns it.
 
 `GET /api/certificates/{id}` returns the certificate as JSON. A recheck relies on its fields
-`problem` (as in `CTRL-0001/v1`), `part`, `repository`, `commit` and `proof_sha256`.
+`problem` (as in `2612.00001v1`), `part`, `repository`, `commit` and `proof_sha256`.
 
 ## Local stand-in for GitHub
 

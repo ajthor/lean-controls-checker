@@ -39,13 +39,15 @@ eagerReduce Nat String String.mk Char optParam autoParam semiOutParam outParam
 """.split()
 
 PART = re.compile(r"[A-Z][A-Za-z0-9]{0,49}")
-PROBLEM_ID = re.compile(r"([A-Z]{2,10}-[0-9]{4,6})/(v[0-9]+(?:\.[0-9]+)?)"
+PROBLEM_ID = re.compile(r"([0-9]{4}\.[0-9]{5})(v[0-9]+(?:\.[0-9]+)?)"
                         rf"(?:/({PART.pattern}))?")
 FILE_PART = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 LEAN_VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?")
 MAX_FILES = 500
 MAX_SOURCE_BYTES = 20 * 1024 * 1024
 MAX_EXPLANATION_BYTES = 200 * 1024
+MAX_STEPS = 50
+MAX_STEP_CHARS = 4000
 SECTIONS = ["What is shown", "Main idea", "Key steps", "Earlier work", "Limitations"]
 REASONS = ["missing_file", "bad_explanation", "build_failed", "wrong_statement", "forbidden_axiom",
            "kernel_rejected", "out_of_time", "out_of_memory", "internal"]
@@ -89,7 +91,7 @@ class Problem:
     def __init__(self, directory, part=None):
         self.source = Path(directory).resolve() / "Problem.lean"
         info = json.loads((self.source.parent / "problem.json").read_text())
-        self.name = f"{info['id']}/{info['version']}"
+        self.name = f"{info['id']}{info['version']}"
         self.namespace = info["namespace"]
         self.lean = info["lean"]
         self.mathlib = info["mathlib"]
@@ -121,9 +123,9 @@ class Problem:
 def fetch(registry, name, out):
     match = PROBLEM_ID.fullmatch(name)
     if not match:
-        raise CheckerError("internal", f"not a problem ID: {name!r}. Expected, e.g., CTRL-0001/v1 "
-                           "or CTRL-0001/v1/PartName")
-    url = f"{registry.rstrip('/')}/api/problems/{match[1]}/{match[2]}"
+        raise CheckerError("internal", f"not a problem ID: {name!r}. Expected, e.g., 2612.00001v1 "
+                           "or 2612.00001v1/PartName")
+    url = f"{registry.rstrip('/')}/api/problems/{match[1]}{match[2]}"
     scheme, host = urllib.parse.urlparse(url)[:2]
     if scheme != "https" and host.split(":")[0] not in ("localhost", "127.0.0.1"):
         raise CheckerError("internal", "the registry address must use https")
@@ -194,23 +196,31 @@ class Lean:
                             cwd=root, path=[root], stdout=f)
 
 
-def imports(text):
-    """The modules a file imports. Comments nest in Lean, so they are removed by hand."""
+def without_comments(text):
+    """The same text with comments blanked out, so that positions and lines stay the same. Comments
+    nest in Lean, so this is done by hand."""
     code, depth, i = [], 0, 0
     while i < len(text):
         pair = text[i:i + 2]
         if pair == "/-":
-            depth, i = depth + 1, i + 2
+            depth, width = depth + 1, 2
         elif pair == "-/" and depth:
-            depth, i = depth - 1, i + 2
+            depth, width = depth - 1, 2
         elif pair == "--" and not depth:
-            i = text.find("\n", i) if "\n" in text[i:] else len(text)
+            width = (text.find("\n", i) if "\n" in text[i:] else len(text)) - i
         else:
-            if not depth:
-                code.append(text[i])
+            code.append(text[i] if not depth or text[i] == "\n" else " ")
             i += 1
-    return re.findall(r"^\s*(?:public\s+)?(?:meta\s+)?import\s+(?:all\s+)?([^\s]+)", "".join(code),
-                      re.M)
+            continue
+        code.append(" " * width)
+        i += width
+    return "".join(code)
+
+
+def imports(text):
+    """The modules a file imports."""
+    return re.findall(r"^\s*(?:public\s+)?(?:meta\s+)?import\s+(?:all\s+)?([^\s]+)",
+                      without_comments(text), re.M)
 
 
 # Stage: build
@@ -385,26 +395,81 @@ def judge_proof(problem, proof, lean, every_kernel, sandbox):
                        f"{problem.statement} nor its negation. {mismatch}")
 
 
-def exported_theorems(proof):
-    """The names of all theorems in an export. It holds only what the solution depends on."""
-    names, theorems = {0: ""}, set()
+def read_export(proof, steps):
+    """Which of `steps` are theorems in the export, and which other steps each one rests on, directly
+    or through theorems that are not steps. The export lists everything before it is used, so one
+    pass is enough. Each expression and declaration gets a set of steps, kept as the bits of a
+    number."""
+    bit = {name: 1 << i for i, name in enumerate(steps)}
+    names, exprs, seen, uses = {0: ""}, {}, {}, {}
     with open(proof, encoding="utf-8") as f:
         for line in f:
-            if '"in"' in line[:4000] and ('"str"' in line or '"num"' in line):
-                item = json.loads(line)
+            item = json.loads(line)
+            if "ie" in item:
+                kind = next(k for k in item if k != "ie")
+                part, found = item[kind], 0
+                if kind == "const":
+                    found = seen.get(part["name"], 0)
+                elif isinstance(part, dict):
+                    for key in ("fn", "arg", "type", "value", "body", "struct", "expr"):
+                        found |= exprs.get(part.get(key), 0)
+                if found:
+                    exprs[item["ie"]] = found
+            elif "in" in item:
                 part = item.get("str") or item.get("num")
-                if "in" in item and isinstance(part, dict) and "pre" in part:
-                    piece = part.get("str", part.get("i"))
-                    prefix = names.get(part["pre"], "")
-                    names[item["in"]] = f"{prefix}.{piece}" if prefix else str(piece)
-            elif line.startswith('{"thm"'):
-                theorems.add(names.get(json.loads(line)["thm"].get("name")))
-    return theorems
+                piece, prefix = part.get("str", part.get("i")), names.get(part["pre"], "")
+                names[item["in"]] = f"{prefix}.{piece}" if prefix else str(piece)
+            else:
+                for kind in ("thm", "def", "opaque", "axiom"):
+                    if kind in item:
+                        part = item[kind]
+                        found = exprs.get(part["type"], 0) | exprs.get(part.get("value"), 0)
+                        name = names.get(part["name"])
+                        if kind == "thm" and name in bit:
+                            uses[name] = [s for s in steps if found & bit[s] and s != name]
+                            found = bit[name]
+                        if found:
+                            seen[part["name"]] = found
+    return uses
+
+
+def find_sources(solution, wanted):
+    """Where the solver's files state each theorem, and the text of the statement. This only helps
+    readers: it is read from the source, not from the checked proof."""
+    found = {}
+    try:
+        files = solver_files(Path(solution).resolve())
+    except Rejected:
+        return found
+    for module, path in files:
+        text = path.read_text("utf-8", "replace")
+        code, scopes = without_comments(text), []
+        for match in re.finditer(r"^[ \t]*(?:(namespace|section|end)\b[ \t]*(\S*)|(?:@\[[^\]]*\]\s*)?"
+                                 r"(?:(?:private|protected|nonrec)\s+)*(?:theorem|lemma)\s+(\S+))",
+                                 code, re.M):
+            if match[1] == "end":
+                scopes = scopes[:-1]
+            elif match[1]:
+                scopes.append(match[2] if match[1] == "namespace" else "")
+            else:
+                name = ".".join([*filter(None, scopes), match[3]]).split(".{")[0]
+                if name not in wanted or name in found:
+                    continue
+                start = match.start(3) - len(re.search(r"(?:theorem|lemma)\s+$",
+                                                       code[:match.start(3)])[0])
+                depth, end = 0, start
+                while end < len(code) and not (depth == 0 and code.startswith(":=", end)):
+                    depth += (code[end] in "([{⟨") - (code[end] in ")]}⟩")
+                    end += 1
+                found[name] = {"file": module.replace(".", "/") + ".lean",
+                               "line": code.count("\n", 0, start) + 1,
+                               "source": text[start:end].strip()[:MAX_STEP_CHARS]}
+    return found
 
 
 def explanation(problem, solution, proof):
-    """Reads the solver's explanation. Checks its form only, since no program can tell whether it is
-    right."""
+    """Reads the solver's explanation and the steps it names. Checks its form only, since no program
+    can tell whether it is right."""
     file = problem.explanation
     path = Path(solution) / file
     if path.is_symlink() or not path.is_file():
@@ -423,15 +488,21 @@ def explanation(problem, solution, proof):
     for name in SECTIONS:
         if not sections.get(name, "").strip():
             raise Rejected("bad_explanation", f"{file} needs a section `## {name}` with text.")
-    named = set(re.findall(r"^\s*(?:[-*]|\d+\.)\s+`([^`\s]+)`", sections["Key steps"], re.M))
+    named = re.findall(r"^\s*(?:[-*]|\d+\.)\s+`([^`\s]+)`", sections["Key steps"], re.M)
     if not named:
         raise Rejected("bad_explanation", "Each step under `## Key steps` starts with a theorem "
                        f"name, as in: - `{problem.theorem}`: combines the steps above.")
-    unused = sorted(named - exported_theorems(proof))
+    steps = list(dict.fromkeys([*named, problem.theorem]))
+    if len(steps) > MAX_STEPS:
+        raise Rejected("bad_explanation", f"Name at most {MAX_STEPS} theorems as key steps.")
+    uses = read_export(proof, steps)
+    unused = sorted(set(steps) - set(uses))
     if unused:
         raise Rejected("bad_explanation", "The final proof does not use these theorems named "
                        "under `## Key steps`: " + ", ".join(unused[:10]))
-    return text
+    sources = find_sources(solution, steps)
+    nowhere = {"file": None, "line": None, "source": None}
+    return text, [{"name": s, "uses": uses[s], **sources.get(s, nowhere)} for s in steps]
 
 
 def judge(problem, solution, built, lean, out, kind, repository, commit, every_kernel, sandbox):
@@ -440,7 +511,8 @@ def judge(problem, solution, built, lean, out, kind, repository, commit, every_k
         "problem_sha256": problem.sha256,
         "repository": repository, "commit": commit, "verdict": "error", "reason": "internal",
         "message": "", "axioms": AXIOMS, "kernels": [], "proof_sha256": None,
-        "proof_bytes": None, "explanation": None, "sandboxed": bool(sandbox),
+        "proof_bytes": None, "explanation": None, "steps": None,
+        "sandboxed": bool(sandbox),
         "checker": {"version": VERSION, "lean": problem.lean, "mathlib": problem.mathlib},
     }
     proof, failure = built / "proof.ndjson", built / "failure.json"
@@ -458,7 +530,7 @@ def judge(problem, solution, built, lean, out, kind, repository, commit, every_k
             raise CheckerError("internal", "The build stage left no proof.")
         verdict, kernels, sandboxed = judge_proof(problem, proof, lean, every_kernel, sandbox)
         if kind == "certify":
-            result["explanation"] = explanation(problem, solution, proof)
+            result["explanation"], result["steps"] = explanation(problem, solution, proof)
         result.update(verdict=verdict, reason=None, kernels=kernels, sandboxed=sandboxed,
                       proof_sha256=sha256(proof), proof_bytes=proof.stat().st_size)
         if proof.parent != out:
@@ -499,7 +571,7 @@ def main():
     def command(name, text, output=True):
         sub = commands.add_parser(name, help=text)
         sub.add_argument("--problem", required=True,
-                         help="a problem ID such as CTRL-0001/v1 or CTRL-0001/v1/PartName, or a "
+                         help="a problem ID such as 2612.00001v1 or 2612.00001v1/PartName, or a "
                          "folder with Problem.lean and problem.json")
         sub.add_argument("--part", help="which part to check, if --problem is a folder")
         sub.add_argument("--registry", default=os.environ.get("CHECKER_REGISTRY", ""),

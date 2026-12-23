@@ -31,7 +31,7 @@ You need the Lean release that the problem names, and a Lake project that has th
 already compiled. Only its packages are used, and nothing in it is changed.
 
     export CHECKER_WORKSPACE=/path/to/that/project
-    python3 checker.py check --problem examples/problems/CTRL-0001/v1 \
+    python3 checker.py check --problem examples/problems/2612.00001/v1 \
       --solution examples/solutions/stable-product --out out --no-sandbox
 
 For a problem with several parts, add `--part` and the name of the part. The verdict is in
@@ -45,6 +45,6 @@ Building runs the solution's code, so only check code you trust this way.
 
 - `certify.yml` and `recheck.yml` have never run on GitHub. The registry's address is a placeholder until
   the site is deployed, so a solver's run stops when it asks for the problem.
-- The Linux sandbox, the signed token and the disk use on GitHub's machines are untested.
+- The tests pass on GitHub's machines with the Linux sandbox. The signed token is untested.
 - There is no `statement.yml`, which will check newly posted problems.
 - No license has been chosen.

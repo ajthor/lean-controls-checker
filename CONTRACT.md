@@ -54,7 +54,8 @@ An explanation for people. It is shown with your solution, marked as not verifie
     ## Earlier work
     ## Limitations
 
-Every section needs text. Each theorem listed under Key steps must be used in the final proof.
+A line `Paper: arXiv:2612.01234` or `Paper: hexagon:2612.00154` may follow, if the work is also written
+up there. Every section needs text. Each theorem listed under Key steps must be used in the final proof.
 
 ## 3. `.github/workflows/certify.yml`
 
@@ -67,9 +68,9 @@ Every section needs text. Each theorem listed under Key steps must be used in th
           id-token: write
         uses: ajthor/lean-controls-checker/.github/workflows/certify.yml@<approved commit>
         with:
-          problem: CTRL-0001/v1
+          problem: 2612.00001v1
 
-For one part of a problem, write `problem: CTRL-0009/v1/UpperBound`. For several parts, add a job
+For one part of a problem, write `problem: 2612.00009v1/UpperBound`. For several parts, add a job
 for each under its own name.
 
 Start it by hand from the Actions tab. There is no key to set up. `id-token: write` lets GitHub sign
