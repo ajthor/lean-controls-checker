@@ -8,7 +8,7 @@ import subprocess
 import urllib.request
 from pathlib import Path
 
-from checker.problem import CheckerError, FILE_PART, imports
+from checker.problem import CheckerError, FILE_PART, VERSION, imports
 from checker.statement import validate
 
 
@@ -21,7 +21,8 @@ def request(data):
     with urllib.request.urlopen(token_request, timeout=20) as response:
         token = json.load(response)["value"]
     req = urllib.request.Request(os.environ["REGISTRY"] + "/api/maintenance", body, headers={
-        "Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        "Authorization": "Bearer " + token, "Content-Type": "application/json",
+        "User-Agent": f"checker/{VERSION}"})
     with urllib.request.urlopen(req, timeout=30) as response:
         return json.load(response)
 

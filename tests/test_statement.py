@@ -1,9 +1,11 @@
+import io
 import unittest
 from unittest.mock import patch
 import urllib.error
 
 from checker.statement import inspect
-from maintenance import available
+from checker.problem import VERSION
+from maintenance import available, request
 
 
 class Statements(unittest.TestCase):
@@ -14,6 +16,16 @@ class Statements(unittest.TestCase):
                        "def Part : Prop := False", "axiom Problem : Prop"]:
             with self.assertRaises(ValueError):
                 inspect("namespace X\n" + source + "\nend X")
+
+    @patch.dict("os.environ", REGISTRY="https://staging.example",
+                ACTIONS_ID_TOKEN_REQUEST_URL="https://example.org/oidc?job=1",
+                ACTIONS_ID_TOKEN_REQUEST_TOKEN="test")
+    def test_poll_identifies_the_checker(self):
+        with patch("urllib.request.urlopen", side_effect=[
+                io.BytesIO(b'{"value":"example"}'), io.BytesIO(b'null')]) as send:
+            self.assertIsNone(request({"task": "next"}))
+            registry = send.call_args.args[0]
+            self.assertEqual(registry.get_header("User-agent"), f"checker/{VERSION}")
 
     def test_unavailable_commit_is_not_a_verdict(self):
         with patch("urllib.request.urlopen") as fetch:
