@@ -129,4 +129,4 @@ resumes once the new commit is approved.
 
 ## License
 
-No license has been chosen yet.
+[Apache License 2.0](LICENSE)
