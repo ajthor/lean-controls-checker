@@ -20,7 +20,7 @@ The work is split in two so that a solver's code never runs next to the part tha
 | [checker.py](checker.py) | The checker. Python 3.9 or later, standard library only |
 | [docs/interface.md](docs/interface.md) | What the checker and the registry exchange |
 | [.github/workflows/certify.yml](.github/workflows/certify.yml) | The workflow solvers call |
-| [.github/workflows/recheck.yml](.github/workflows/recheck.yml) | Replays a stored proof |
+| [.github/workflows/recheck.yml](.github/workflows/recheck.yml) | Clones a published solution and checks it again, on demand or at random each night |
 | [scripts/](scripts) | Installs Lean and the needed parts of Mathlib, reports a result |
 | [examples/](examples) | Two demonstration problems with solutions |
 | [tests/](tests/test_checker.py) | Honest solutions and known ways to cheat |
@@ -35,7 +35,7 @@ already compiled. Only its packages are used, and nothing in it is changed.
       --solution examples/solutions/stable-product --out out --no-sandbox
 
 For a problem with several parts, add `--part` and the name of the part. The verdict is in
-`out/result.json` and the exported proof in `out/proof.ndjson`. The sandbox needs
+`out/result.json`. The exported proof is deleted afterwards. The sandbox needs
 Linux and `bubblewrap`. On macOS pass `--no-sandbox`, which a deployed registry does not accept.
 Building runs the solution's code, so only check code you trust this way.
 
@@ -43,8 +43,6 @@ Building runs the solution's code, so only check code you trust this way.
 
 ## Not done yet
 
-- `certify.yml` and `recheck.yml` have never run on GitHub. The registry's address is a placeholder until
-  the site is deployed, so a solver's run stops when it asks for the problem.
-- The tests pass on GitHub's machines with the Linux sandbox. The signed token is untested.
+- The workflows report to a test site, whose records may be removed. A real registry does not exist yet.
 - There is no `statement.yml`, which will check newly posted problems.
 - No license has been chosen.

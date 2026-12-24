@@ -44,6 +44,8 @@ The human-readable part.
 1. The file must be Markdown and must explain the proof. Its structure is up to you.
 2. The file must not be larger than 200 KB.
 
+The site shows an abstract and links to the file. It does not keep the full text or your Lean files.
+
 It may begin with front matter. Every field is optional:
 
     ---
@@ -58,6 +60,7 @@ It may begin with front matter. Every field is optional:
 |---|---|---|
 | `title` | Title of the solution | "Solution to" and the problem's number |
 | `authors` | One name or a list | The repository's name |
+| `abstract` | A short summary, at most 2000 characters | The first paragraph of the text |
 | `license` | License of your files | "Not stated" |
 | `ai-use` | AI tools used, and for what | "Not stated" |
 | `paper` | Related papers, for example `arXiv:2612.01234` | None |

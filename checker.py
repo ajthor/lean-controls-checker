@@ -47,9 +47,9 @@ LEAN_VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?")
 MAX_FILES = 500
 MAX_SOURCE_BYTES = 20 * 1024 * 1024
 MAX_EXPLANATION_BYTES = 200 * 1024
-MAX_SHOWN_BYTES = 200 * 1024
-MAX_STEPS = 50
-MAX_STEP_CHARS = 4000
+MAX_ABSTRACT_CHARS = 2000
+MAX_STEPS = 20
+MAX_STEP_CHARS = 2000
 REASONS = ["missing_file", "bad_explanation", "build_failed", "wrong_statement", "forbidden_axiom",
            "kernel_rejected", "out_of_time", "out_of_memory", "internal"]
 
@@ -475,7 +475,7 @@ def find_sources(solution, wanted=None):
 def front_matter(text):
     """The fields between two lines `---` at the top, each as a list of values, and the text below
     them. Without such lines there are no fields. Reads the simple part of YAML: `field: value`,
-    `field: [a, b]`, and a field followed by lines `- value`. The registry reads it the same way."""
+    `field: [a, b]`, a field followed by lines `- value`, and text that goes on in indented lines."""
     lines = text.split("\n")
     marks = [i for i, line in enumerate(lines) if line.rstrip() == "---"]
     if len(marks) < 2 or marks[0] != 0:
@@ -486,8 +486,11 @@ def front_matter(text):
         quoted = re.fullmatch(r"([\"'])(.*)\1\s*(?:#.*)?", value)
         return quoted[2] if quoted else re.sub(r"(^|\s)#.*", "", value).strip()
 
-    fields, current = {}, []
+    fields, current, open_text = {}, [], False
     for line in lines[1:marks[1]]:
+        if open_text and line[:1].isspace():
+            current[:] = [" ".join([*current, line.strip()]).strip()]
+            continue
         item = re.fullmatch(r"\s*-\s+(.*)", line)
         field = re.fullmatch(r"([A-Za-z][\w-]*):(?:\s+(.*))?", line.rstrip())
         if item:
@@ -495,16 +498,34 @@ def front_matter(text):
         elif field:
             value = plain(field[2] or "")
             inside = re.fullmatch(r"\[(.*)\]", value)
-            current = [plain(v) for v in inside[1].split(",")] if inside else [value]
+            folded = value in (">", "|", ">-", "|-")
+            open_text = folded or bool(value and not inside)
+            current = ([] if folded else [plain(v) for v in inside[1].split(",")] if inside
+                       else [value])
             current = fields[field[1]] = [v for v in current if v]
     return {name: [v for v in values if v] for name, values in fields.items()}, "\n".join(
         lines[marks[1] + 1:])
 
 
-def explanation(problem, solution, proof):
-    """Reads the solver's explanation. Checks its form only, since no program can tell whether it is
-    right. Also returns the steps of the proof: the theorems the solver chose, or else those that
-    Solution.lean states."""
+def clip(text, limit):
+    return text if len(text) <= limit else text[:limit].rsplit(None, 1)[0] + " …"
+
+
+def abstract(fields, body):
+    """The field `abstract`, or else the first paragraph of the text."""
+    stated = " ".join(fields.get("abstract", []))
+    text = re.sub(r"^(```|~~~).*?^\1[^\n]*$", "", body, flags=re.M | re.S)
+    text = re.sub(r"^ {0,3}#.*$", "\n", text, flags=re.M)
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text)]
+    first = next((p for p in paragraphs if p and not re.match(r"[|!<]|(-{3,}|\*{3,})$", p)), "")
+    return clip(stated or first, MAX_ABSTRACT_CHARS)
+
+
+def describe(problem, solution, proof):
+    """What the registry shows about a solution: an abstract with a few facts, and the steps of the
+    proof, which are the theorems the solver chose or else those that Solution.lean states. The full
+    texts stay in the solver's repository. Checks the form of the explanation only, since no program
+    can tell whether it is right."""
     file = problem.explanation
     path = Path(solution) / file
     if path.is_symlink() or not path.is_file():
@@ -527,16 +548,16 @@ def explanation(problem, solution, proof):
             break
     steps = [s for s in dict.fromkeys([*steps, problem.theorem]) if s in uses][-MAX_STEPS:]
     nowhere = {"file": None, "line": None, "source": None, "doc": None}
-    return text, [{"name": s, "uses": [u for u in uses[s] if u in steps],
+    about = {
+        "title": clip(", ".join(fields.get("title", [])), 300),
+        "authors": [clip(a, 200) for a in fields.get("authors", [])[:50]],
+        "license": clip(", ".join(fields.get("license", [])), 500),
+        "ai_use": clip(", ".join(fields.get("ai-use", [])), 500),
+        "papers": [clip(p, 200) for p in fields.get("paper", [])[:20]],
+        "abstract": abstract(fields, body),
+    }
+    return about, [{"name": s, "uses": [u for u in uses[s] if u in steps],
                    **sources.get(s, nowhere)} for s in steps]
-
-
-def main_file(solution):
-    """The text of Solution.lean, for readers. None if it is too long to show."""
-    path = Path(solution) / "Solution.lean"
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_SHOWN_BYTES:
-        return None
-    return path.read_text("utf-8", "replace")
 
 
 def judge(problem, solution, built, lean, out, kind, repository, commit, every_kernel, sandbox):
@@ -545,8 +566,7 @@ def judge(problem, solution, built, lean, out, kind, repository, commit, every_k
         "problem_sha256": problem.sha256,
         "repository": repository, "commit": commit, "verdict": "error", "reason": "internal",
         "message": "", "axioms": AXIOMS, "kernels": [], "proof_sha256": None,
-        "proof_bytes": None, "explanation": None, "steps": None,
-        "solution": None,
+        "proof_bytes": None, "about": None, "steps": None,
         "sandboxed": bool(sandbox),
         "checker": {"version": VERSION, "lean": problem.lean, "mathlib": problem.mathlib},
     }
@@ -565,12 +585,9 @@ def judge(problem, solution, built, lean, out, kind, repository, commit, every_k
             raise CheckerError("internal", "The build stage left no proof.")
         verdict, kernels, sandboxed = judge_proof(problem, proof, lean, every_kernel, sandbox)
         if kind == "certify":
-            result["explanation"], result["steps"] = explanation(problem, solution, proof)
-            result["solution"] = main_file(solution)
+            result["about"], result["steps"] = describe(problem, solution, proof)
         result.update(verdict=verdict, reason=None, kernels=kernels, sandboxed=sandboxed,
                       proof_sha256=sha256(proof), proof_bytes=proof.stat().st_size)
-        if proof.parent != out:
-            shutil.copyfile(proof, out / "proof.ndjson")
     except Rejected as e:
         result.update(verdict="rejected", reason=e.reason, message=str(e)[:4000])
     except CheckerError as e:
@@ -667,6 +684,8 @@ def main():
         result = judge(problem, args.solution, args.built.resolve() if args.command == "judge"
                        else out, lean, out, args.kind, repository, commit, args.every_kernel,
                        not args.no_sandbox)
+        if args.command == "check":
+            (out / "proof.ndjson").unlink(missing_ok=True)   # can be hundreds of MB
     except (CheckerError, OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

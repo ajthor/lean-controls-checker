@@ -228,7 +228,11 @@ class Inputs(unittest.TestCase):
                 {"name": "solution_Sums", "uses": ["A.low"], "file": "Solution.lean", "line": 2,
                  "source": "theorem solution_Sums : CTRL0009.Sums", "doc": None}], result["steps"],
                 result["message"])
-            self.assertEqual((repo / "Solution.lean").read_text(), result["solution"])
+            self.assertNotIn("Nothing here is new", json.dumps(result))
+            self.assertNotIn("fun n => low n", json.dumps(result))
+            self.assertEqual("The answer is no. Two stable 2×2 matrices can have an unstable product.",
+                             result["about"]["abstract"])
+            self.assertEqual(["Registry demo"], result["about"]["authors"])
 
     def test_steps_are_found_without_naming_them(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -251,6 +255,19 @@ class Inputs(unittest.TestCase):
         for text in ["", "Text", "---\ntitle: x\n", "\n---\ntitle: x\n---\n"]:
             with self.subTest(text):
                 self.assertEqual(({}, text), checker.front_matter(text))
+
+    def test_abstract(self):
+        for text, expected in [
+                ("---\nabstract: Short.\n---\nLong.", "Short."),
+                ("---\nabstract: >\n  One: a\n  two.\ntitle: x\n---\nLong.", "One: a two."),
+                ("---\nabstract: One\n  two.\nsteps:\n  - a\n---\nLong.", "One two."),
+                ("# Title\nFirst\nparagraph.\n\nSecond.", "First\nparagraph."),
+                ("```\n# code\n\nx\n```\n\n![i](x)\n\nText.", "Text."),
+                ("# Title", "")]:
+            with self.subTest(text):
+                self.assertEqual(expected, checker.abstract(*checker.front_matter(text)))
+        long = checker.abstract({}, "word " * 1000)
+        self.assertTrue(len(long) <= 2002 and long.endswith("word …"))
 
     def test_the_part_has_to_be_named_and_to_exist(self):
         for part, message in [([], "name one"), (["--part", "Problem"], "no part Problem"),

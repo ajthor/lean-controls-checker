@@ -51,7 +51,7 @@ no editor has accepted yet is not public: the API answers 404.
 ## Results: checker to registry
 
 `POST /api/results` with `Content-Type: application/json` and `Authorization: Bearer <token>`.
-The body is at most 1 MiB:
+The body is at most 256 KiB:
 
     {
       "schema": 1,
@@ -68,7 +68,14 @@ The body is at most 1 MiB:
       "kernels": ["Lean default"],           // the kernels that accepted the proof
       "proof_sha256": "<64 hex>",            // null unless proved or disproved
       "proof_bytes": 123456,                 // likewise
-      "explanation": "# ...",                // the solver's text, at most 200 KiB, else null
+      "about": {                             // what the solver says, else null
+        "title": "...",                      // "" if not stated, like the other texts
+        "authors": ["Ada Example"],
+        "license": "Apache-2.0",
+        "ai_use": "",
+        "papers": ["arXiv:2612.01234"],
+        "abstract": "The answer is no. ..."  // Markdown, at most 2000 characters
+      },
       "steps": [                             // the main theorems of the proof, else null
         {
           "name": "solution",
@@ -79,21 +86,19 @@ The body is at most 1 MiB:
           "doc": "Two matrices ..."         // the comment `/-- -/` above it, or null
         }
       ],
-      "solution": "import Problem\n...",     // the text of Solution.lean, else null
       "sandboxed": true,
       "checker": { "version": "0.1.0", "lean": "v4.37.1", "mathlib": "v4.37.1" }
     }
 
-`explanation` may begin with front matter between two lines `---`. Of YAML it uses only `field: value`,
-`field: [a, b]`, and a field followed by lines `- value`. Every field is optional, and unknown fields
-are ignored. The checker only requires some text besides it.
+`about` comes from `SOLUTION.md`. The file may begin with front matter between two lines `---`, a small
+part of YAML. Every field is optional, and unknown fields are ignored. `abstract` is the field of that
+name, or else the first paragraph. The full text and the Lean files are never sent.
 
 `steps` holds the theorems that the front matter names under `steps`, or else those that
-`Solution.lean` states and the proof uses. It has at most 50 entries and always includes the final
+`Solution.lean` states and the proof uses. It has at most 20 entries and always includes the final
 theorem. `uses`
 is computed from the exported proof, also through theorems that are not steps. `source` and `doc` are
-at most 4000 characters each and only show readers what the file says. So does `solution`, which is null if the
-file is over 200 KiB.
+at most 2000 characters each and only show readers what the file says.
 
 Reason codes: `missing_file`, `bad_explanation`, `build_failed`, `wrong_statement`,
 `forbidden_axiom`, `kernel_rejected`, `out_of_time`, `out_of_memory`, `internal`.
@@ -121,7 +126,7 @@ which ties the token to this result. The registry must check, in this order, and
    recheck may also be about a `superseded` or `withdrawn` version.
 8. `sandboxed` is true.
 
-Answers: `201` with `{"certificate": {...}, "proof_upload": "/api/certificates/{id}/proof"}` for a
+Answers: `201` with `{"certificate": {...}}` for a
 new certificate, `200` with the same body if this repository, commit, problem version and part
 already have one, `202` with `{"recorded": true}` for `rejected` and `error`, which are never published,
 `400` for a malformed body, `401` for steps 1 and 2, `403` for steps 3 to 5 and 8, `409` for steps
@@ -133,7 +138,7 @@ The same checks apply to a `certify` result whose `problem` is a draft, with two
 repository may be private. And the token's `actor_id` must be the GitHub account linked to the author
 of the problem (`403` otherwise). The answer is `201`, or `200` for a repeated commit, with
 
-    {"certificate": {"id": "CERT-...v1", "status": "held", ...}, "proof_upload": "..."}
+    {"certificate": {"id": "CERT-...v1", "status": "held", ...}}
 
 The registry holds the result privately. When an editor opens the problem with the same Lean text,
 it becomes an ordinary certificate with this number and the time at which it was received. The
@@ -147,23 +152,29 @@ and commit.
 
 | Result of the recheck | Answer | Effect |
 |---|---|---|
-| Same verdict, same `proof_sha256` | `200` | The certificate becomes `confirmed` |
+| Same verdict | `200` | The certificate becomes `confirmed` |
 | Opposite verdict | `200` | It is suspended |
 | `rejected` | `202` | It is suspended |
 | `error` | `202` | None |
-| No such certificate, or another proof | `409` | None |
+| No such certificate | `409` | None |
 
 Only an editor can lift a suspension. A later pass does not.
 
-### The proof
+A maintainer can recheck any certificate, and each night one is picked at random through
+`GET /api/certificates/random`, which returns `{"id": "CERT-...v1"}`, or `{"id": null}` if there is
+none. A GitHub runner in the checker repository clones the
+solver's repository at the certified commit, runs both stages again and discards everything but the
+verdict. If the repository is gone, there is nothing to recheck and the certificate stays as it is.
 
-`PUT /api/certificates/{id}/proof` with the exported proof, gzipped. No token is needed: the
-registry decompresses it as a stream and refuses anything whose SHA-256 is not the certificate's
-`proof_sha256` or whose length is not `proof_bytes`. It is stored once and never replaced.
-`GET` on the same address returns it.
+### What the registry keeps
+
+The result, its signed token, and nothing else. The explanation and the Lean files stay in the solver's
+repository, which the registry links to. The exported proof can take hundreds of megabytes. It
+is handed from one job to the next on GitHub and never sent to the registry. `proof_sha256` and
+`proof_bytes` only describe the one that was judged.
 
 `GET /api/certificates/{id}` returns the certificate as JSON. A recheck relies on its fields
-`problem` (as in `2612.00001v1`), `part`, `repository`, `commit` and `proof_sha256`.
+`problem` (as in `2612.00001v1`), `part`, `repository` and `commit`.
 
 ## Local stand-in for GitHub
 
