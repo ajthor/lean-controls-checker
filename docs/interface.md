@@ -209,7 +209,9 @@ a screened private submission (id, hash, source, namespace, parts, lean, mathlib
 recheck (certificate, repository, commit), or null. POST a signed {"task":"statement","id":number,"hash":string,
 "passed":boolean,"message":string} to record a validation. The hash binds the exact normalized
 submission revision, Lean source, namespace, ordered target names and both toolchain releases. No private draft text
-or key belongs in logs, inputs, or artifacts. Rechecks still use POST /api/results.
+or key belongs in logs, inputs, or readable artifacts. The job that compiles a statement cannot obtain
+a token: it receives the statement and returns the verdict as artifacts encrypted with a one-time key,
+and a separate job takes the id and hash from the registry's own answer and reports. Rechecks still use POST /api/results.
 A signed {"task":"unavailable","certificate":string} for a leased recheck records an
 unreachable public commit and schedules another attempt after seven days. It leaves the
 mathematical verdict untouched. Rate limits and transport errors are inconclusive.

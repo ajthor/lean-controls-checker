@@ -112,7 +112,8 @@ This compiles the file and checks the types of its propositions and the axioms t
 | [docs/interface.md](docs/interface.md) | Data exchanged with the registry |
 | [checker.py](checker.py), [checker/](checker/) | The checker. Python standard library only |
 | [certify.yml](.github/workflows/certify.yml) | The workflow that solvers call |
-| [maintenance.yml](.github/workflows/maintenance.yml) | Checks submitted statements and repeats the check of published solutions |
+| [maintenance.yml](.github/workflows/maintenance.yml) | Takes waiting tasks from the registry and repeats the check of published solutions |
+| [statement.yml](.github/workflows/statement.yml) | Compiles a submitted statement for `maintenance.yml` |
 | [scripts/](scripts) | Setup on GitHub's machines. They delete the local Mathlib cache and are not intended for other computers |
 | [examples/](examples) | Two problems with solutions |
 | [tests/](tests) | Valid solutions and known attempts to deceive the checker |
@@ -126,6 +127,14 @@ python3 -m unittest discover -s tests
 The tests use the project in `workspace`, or the one named in `CHECKER_WORKSPACE`. The registry accepts
 results only from approved commits of this repository. After a change to `main`, scheduled maintenance
 resumes once the new commit is approved.
+
+The registry's queue is read four times an hour. To read it at once, start it by hand:
+
+```bash
+gh workflow run maintenance.yml
+```
+
+To recheck one solution, add `-f task=recheck -f certificate=CERT-...v1`.
 
 ## License
 

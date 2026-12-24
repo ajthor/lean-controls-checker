@@ -1,0 +1,71 @@
+# Compiles one submitted statement. Only `maintenance.yml` calls it, and it uses that workflow's identity.
+#
+# The statement may still be private, while logs and artifacts of this repository are public. So it
+# travels encrypted, and the key is passed as a secret, which keeps it out of the logs.
+#
+# `compile` runs Lean on submitted text and cannot obtain a token. `report` runs no submitted text.
+name: statement
+
+on:
+  workflow_call:
+    inputs:
+      id:
+        type: string
+        required: true
+      hash:
+        type: string
+        required: true
+    secrets:
+      key:
+        required: true
+
+permissions: {}
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20   # the registry gives the statement out again after 30 minutes
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: statement
+          path: statement
+      - name: Compile the statement in the sandbox
+        env:
+          STATEMENT_KEY: ${{ secrets.key }}
+        run: python3 maintenance.py compile
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: verdict
+          path: verdict
+          if-no-files-found: error
+          retention-days: 1
+
+  report:
+    needs: compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: verdict
+          path: verdict
+      - name: Report to the registry
+        env:
+          REGISTRY: https://lean-controls-site-staging.adam-thorpe-g.workers.dev   # the test site
+          STATEMENT_KEY: ${{ secrets.key }}
+          # From the registry by way of `pick`, so `compile` cannot answer for another statement.
+          STATEMENT_ID: ${{ inputs.id }}
+          STATEMENT_HASH: ${{ inputs.hash }}
+        run: python3 maintenance.py report
