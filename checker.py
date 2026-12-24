@@ -102,7 +102,8 @@ def main():
         if args.command != "build" and args.kind == "certify" and not args.solution:
             parser.error("--solution is needed to read SOLUTION.md")
         if args.parts:
-            args.commit = args.commit or git(args.solution or ".", "rev-parse", "HEAD")
+            if args.command == "check" and not args.commit:
+                args.commit = git(args.solution, "rev-parse", "HEAD")
             return batch_main(args, problem, lean, out)
         if args.command in ("build", "check"):
             run_build(problem, args, lean, out)
