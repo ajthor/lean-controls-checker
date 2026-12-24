@@ -1,55 +1,132 @@
 # lean-controls-checker
 
-Checks that a Lean solution proves or disproves a problem from the registry. It is a prototype.
+Checks that a Lean 4 solution proves or disproves a registered problem in control theory. A solver runs
+it as a GitHub Actions workflow in their own repository. If the solution passes, the workflow sends a
+signed result to the registry, which publishes a certificate.
 
-The decision is made by `lake comparator`, a tool that ships with Lean. It compares the statement
-with ours, checks the axioms and replays the proof in Lean's kernel. `checker.py` prepares its input
-and translates its report.
+The registry is at a [test address](https://lean-controls-site-staging.adam-thorpe-g.workers.dev). Its
+records may be removed before the permanent registry opens.
 
-The work is split in two so that a solver's code never runs next to the part that decides:
+## Submit a solution
 
-1. **build** compiles the solver's files and exports the proof as plain data.
-2. **judge** works from that data alone, together with its own copy of the problem. On GitHub it
-   runs on a separate machine, the only one that can get a token signed by GitHub.
+1. Create a public GitHub repository.
+2. Add `Solution.lean`. It must import `Problem` and prove the statement or its negation:
 
-## Files
+       import Problem
 
-| File | Purpose |
+       theorem solution : CTRL0005.Problem := by
+         ...
+
+3. Add `SOLUTION.md` with an explanation of the proof.
+4. Add the workflow file. The page of each problem links to its submission instructions, which contain
+   this file with the problem number and the approved checker version filled in.
+5. In the repository, open **Actions**, select **certify** and choose **Run workflow**.
+
+No key or registry account is needed. [CONTRACT.md](CONTRACT.md) lists all requirements, including those for
+problems with several parts and for several problems in one repository.
+
+Examples: [Lyapunov equations](https://github.com/ajthor/lean-solution-lyapunov-eigenvalues),
+[random matrices](https://github.com/ajthor/lean-solution-random-matrix-stability) (three parts) and
+[adaptive control](https://github.com/ajthor/lean-solution-critical-exponent) (a disproof).
+
+## What is checked
+
+- The theorem states exactly the registered proposition or its negation.
+- The proof uses no axioms other than `propext`, `Classical.choice` and `Quot.sound`. This excludes
+  `sorry` and `native_decide`.
+- Lean's kernel accepts the proof.
+
+The decision is made by `lake comparator`, which is part of Lean. A certificate refers to the Lean
+statement. It does not establish that the statement matches the original problem.
+
+The check has two stages, so that the solver's code never runs next to the part that decides:
+
+1. **build** compiles the solution and exports the proof as data.
+2. **judge** examines only that data and its own copy of the problem. On GitHub it runs on a separate
+   machine, the only one that can obtain a token signed by GitHub.
+
+## Run the checker locally
+
+Requirements: Python 3.9 or later, Git and [elan](https://github.com/leanprover/elan), the Lean version
+manager. Building a solution runs its code. Only check code from a trusted source.
+
+Create a project with the Lean and Mathlib versions that the problem names. This is needed once and
+downloads several gigabytes.
+
+```bash
+git clone https://github.com/ajthor/lean-controls-checker
+cd lean-controls-checker
+mkdir workspace
+cd workspace
+echo 'leanprover/lean4:v4.37.1' > lean-toolchain
+cat > lakefile.toml <<'END'
+name = "workspace"
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.37.1"
+END
+lake update
+cd ..
+```
+
+Check one of the included examples:
+
+```bash
+python3 checker.py check --problem examples/problems/2612.00001/v1 \
+  --solution examples/solutions/stable-product --out out --no-sandbox
+```
+
+Check a solution to a registered problem:
+
+```bash
+python3 checker.py check \
+  --registry https://lean-controls-site-staging.adam-thorpe-g.workers.dev \
+  --problem 2612.00005v3 --solution ../my-solution --out out --no-sandbox
+```
+
+The verdict is printed and written to `out/result.json`. On Linux with `bubblewrap` installed, omit
+`--no-sandbox`. A local result cannot be submitted to the registry.
+
+| Option | Use |
 |---|---|
-| [CONTRACT.md](CONTRACT.md) | What a solver has to provide |
-| [checker.py](checker.py) | Command line entry point for [checker/](checker/). Python 3.9 or later, standard library only |
-| [docs/interface.md](docs/interface.md) | What the checker and the registry exchange |
-| [.github/workflows/certify.yml](.github/workflows/certify.yml) | The workflow solvers call |
-| [.github/workflows/maintenance.yml](.github/workflows/maintenance.yml) | Checks candidate statements and replays published solutions |
-| [scripts/](scripts) | Installs Lean and the needed parts of Mathlib, reports a result |
-| [examples/](examples) | Two demonstration problems with solutions |
-| [tests/](tests/test_checker.py) | Honest solutions and known ways to cheat |
+| `--path FOLDER` | The solution is in a folder of the repository |
+| `--part NAME` | Check one part of a problem |
+| `--parts A,B` | Check several parts. The results are in `out/<part>/result.json` |
+| `--every-kernel` | Also use the other kernels that come with Lean |
 
-## Run it on your computer
+Check a problem statement before submitting it to the registry:
 
-You need the Lean release that the problem names, and a Lake project that has the matching Mathlib
-already compiled. Only its packages are used, and nothing in it is changed.
+```bash
+python3 checker.py statement --problem Problem.lean --workspace workspace
+```
 
-    export CHECKER_WORKSPACE=/path/to/that/project
-    python3 checker.py check --problem examples/problems/2612.00001/v1 \
-      --solution examples/solutions/stable-product --out out --no-sandbox
+This compiles the file and checks the types of its propositions and the axioms they depend on.
 
-For a problem with several parts, add `--part` and the name of the part. The verdict is in
-`out/result.json`. The exported proof is deleted afterwards. The sandbox needs
-Linux and `bubblewrap`. On macOS pass `--no-sandbox`, which a deployed registry does not accept.
-Building runs the solution's code, so only check code you trust this way.
+## Repository contents
 
-    python3 -m unittest discover -s tests
+| Path | Content |
+|---|---|
+| [CONTRACT.md](CONTRACT.md) | Requirements for solutions |
+| [docs/interface.md](docs/interface.md) | Data exchanged with the registry |
+| [checker.py](checker.py), [checker/](checker/) | The checker. Python standard library only |
+| [certify.yml](.github/workflows/certify.yml) | The workflow that solvers call |
+| [maintenance.yml](.github/workflows/maintenance.yml) | Checks submitted statements and repeats the check of published solutions |
+| [scripts/](scripts) | Setup on GitHub's machines. They delete the local Mathlib cache and are not intended for other computers |
+| [examples/](examples) | Two problems with solutions |
+| [tests/](tests) | Valid solutions and known attempts to deceive the checker |
 
-Check a problem statement before submitting it. This compiles the file and checks the types of its
-propositions and the axioms they depend on. No solution is needed. Only check files you trust this way.
+## Development
 
-    python3 checker.py statement --problem Problem.lean
+```bash
+python3 -m unittest discover -s tests
+```
 
-For several parts in one build, use `--parts A,B` instead of `--part A`. Each selected part gets a separate verdict in `out/<part>/result.json`. A module compilation failure affects the entire build. A missing theorem or explanation affects only that part. The hosted workflow reports every available verdict before failing the run.
+The tests use the project in `workspace`, or the one named in `CHECKER_WORKSPACE`. The registry accepts
+results only from approved commits of this repository. After a change to `main`, scheduled maintenance
+resumes once the new commit is approved.
 
-## Not done yet
+## License
 
-- The workflows report to a test site, whose records may be removed. A real registry does not exist yet.
-- The scheduled maintenance workflow needs an approved commit in the registry before it can pick up statement checks.
-- No license has been chosen.
+No license has been chosen yet.
