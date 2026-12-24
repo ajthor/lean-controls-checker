@@ -29,12 +29,14 @@ def batch_main(args, problem, lean, out):
 
 
 def judge_all(problems, args, lean, out):
+    # The comparator runs in a fresh directory. Resolve the runner's artifact path before changing cwd.
+    artifacts = args.built.resolve()
     status = 0
     for part in problems:
         dest = out / part.part
         dest.mkdir(exist_ok=True)
         (dest / "result.json").unlink(missing_ok=True)
-        built = args.built if (args.built / "failure.json").exists() else args.built / part.part
+        built = artifacts if (artifacts / "failure.json").exists() else artifacts / part.part
         try:
             result = judge(part, args.solution, built, lean, dest, args.kind,
                            args.repository or "local/unpublished", args.commit or "0" * 40,

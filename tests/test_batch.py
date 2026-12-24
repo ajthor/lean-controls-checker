@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -31,7 +32,7 @@ class Batch(unittest.TestCase):
             common = ["--problem", PARTS, "--solution", root, "--parts", "Sums,Everything"]
             build, _ = run("build", root / "built", *common)
             self.assertEqual(build.returncode, 0, build.stderr)
-            judge, _ = run("judge", root / "out", *common, "--built", root / "built",
+            judge, _ = run("judge", root / "out", *common, "--built", os.path.relpath(root / "built"),
                            "--repository", "demo/project", "--commit", "1" * 40, *SANDBOX)
             self.assertEqual(judge.returncode, 0, judge.stderr)
             for part, verdict in [("Sums", "proved"), ("Everything", "disproved")]:
