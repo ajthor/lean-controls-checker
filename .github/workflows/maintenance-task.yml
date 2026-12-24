@@ -1,0 +1,141 @@
+# One matrix entry per task. Only the picker and the independent judges can report results.
+name: Maintenance task
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+
+permissions: {}
+
+env:
+  REGISTRY: https://lean-controls-site-staging.adam-thorpe-g.workers.dev   # the test site
+
+jobs:
+  pick:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      certificate: ${{ steps.pick.outputs.certificate }}
+      problem: ${{ steps.certificate.outputs.problem }}
+      repository: ${{ steps.certificate.outputs.repository }}
+      path: ${{ steps.certificate.outputs.path }}
+      commit: ${{ steps.certificate.outputs.commit }}
+      sealed: ${{ steps.sealed.outputs.artifact-id }}
+      statement: ${{ steps.pick.outputs.statement }}
+      hash: ${{ steps.pick.outputs.hash }}
+      key: ${{ steps.pick.outputs.key }}   # never put this in `env`, `with` or `run`, which are logged
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - id: pick
+        env:
+          TARGET: ${{ inputs.target }}
+        run: python3 maintenance.py pick
+      - id: certificate
+        if: steps.pick.outputs.certificate != ''
+        env:
+          CERTIFICATE: ${{ steps.pick.outputs.certificate }}
+        run: scripts/certificate.sh "$REGISTRY" "$CERTIFICATE" >> "$GITHUB_OUTPUT"
+      - id: sealed
+        if: steps.pick.outputs.statement != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: statement-${{ inputs.target }}-${{ github.run_attempt }}
+          path: statement
+          if-no-files-found: error
+          retention-days: 1
+
+  statement:
+    needs: pick
+    if: needs.pick.outputs.statement != ''
+    permissions:   # the most that its jobs may ask for. `compile` asks for less
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/statement.yml
+    with:
+      sealed: ${{ needs.pick.outputs.sealed }}
+      id: ${{ needs.pick.outputs.statement }}
+      hash: ${{ needs.pick.outputs.hash }}
+    secrets:
+      key: ${{ needs.pick.outputs.key }}
+
+  build:
+    needs: pick
+    if: needs.pick.outputs.certificate != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    permissions:
+      contents: read
+    outputs:
+      proof: ${{ steps.proof.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          path: checker
+          persist-credentials: false
+      - name: Clone the solution at the certified commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          repository: ${{ needs.pick.outputs.repository }}
+          ref: ${{ needs.pick.outputs.commit }}
+          path: solution
+          persist-credentials: false
+      - name: Prepare the build
+        env:
+          PROBLEM: ${{ needs.pick.outputs.problem }}
+          SOLUTION_PATH: ${{ needs.pick.outputs.path }}
+        run: bash checker/scripts/prepare.sh solution
+      - name: Compile the solution and export its proof
+        env:
+          SOLUTION_PATH: ${{ needs.pick.outputs.path }}
+        run: |
+          python3 checker/checker.py build --problem problem --solution solution \
+            --path "$SOLUTION_PATH" --out built
+      - id: proof
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: built-${{ inputs.target }}-${{ github.run_attempt }}
+          path: built
+          retention-days: 1   # only hands the proof to the next job
+
+  recheck:
+    needs: [pick, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROBLEM: ${{ needs.pick.outputs.problem }}
+      REPOSITORY: ${{ needs.pick.outputs.repository }}
+      SOLUTION_PATH: ${{ needs.pick.outputs.path }}
+      COMMIT: ${{ needs.pick.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          path: checker
+          persist-credentials: false
+      - name: Get Lean and the parts of Mathlib that the problem needs
+        run: |
+          bash checker/scripts/prepare.sh
+      - name: Get the sandbox
+        run: |
+          bash checker/scripts/sandbox.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.proof }}
+          path: built
+      - name: Judge the exported proof with every kernel
+        run: |
+          python3 checker/checker.py judge --kind recheck --every-kernel --problem problem \
+            --path "$SOLUTION_PATH" --built built --out out --repository "$REPOSITORY" --commit "$COMMIT" \
+            || test -f out/result.json
+      - name: Report to the registry
+        run: checker/scripts/report.sh "$REGISTRY" out

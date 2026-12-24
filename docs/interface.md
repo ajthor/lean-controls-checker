@@ -169,8 +169,8 @@ and commit.
 
 Only an editor can lift a suspension. A later pass does not.
 
-A maintainer can recheck any certificate, and each night one is picked at random through
-`GET /api/certificates/random`, which returns `{"id": "CERT-...v1"}`, or `{"id": null}` if there is
+A maintainer can recheck any certificate. For a single random recheck,
+`GET /api/certificates/random` returns `{"id": "CERT-...v1"}`, or `{"id": null}` if there is
 none. A GitHub runner in the checker repository clones the
 solver's repository at the certified commit, runs both stages again and discards everything but the
 verdict. If the repository is gone, there is nothing to recheck and the certificate stays as it is.
@@ -204,7 +204,18 @@ DOI, ISBN, HTTPS and plain bibliographic text. They are contributor claims.
 
 Direct maintenance runs use the approved checker's workflow_ref and workflow_sha for
 maintenance.yml and must originate in the checker repository. The body-bound authentication
-is the same as for results. A signed POST to /api/maintenance with {"task":"next"} returns
+is the same as for results.
+
+A signed `POST /api/maintenance` with `{"task":"nightly"}` returns a plan such as
+`{"queue":2,"certificates":["CERT-...v1","CERT-...v2"]}`. The queue count is the number
+of available tasks, capped at ten. The sample contains at most five distinct certified
+or confirmed certificate IDs chosen at random from those without a pending request.
+A deferred retry remains a pending request. An empty plan starts no workers.
+Each worker claims its queued task when it starts. The plan contains no submission text.
+Workers exchange encrypted statements, encrypted verdicts and exported proofs by
+artifact ID within the same run.
+
+A signed POST to /api/maintenance with {"task":"next"} returns
 a screened private submission (id, hash, source, namespace, parts, lean, mathlib), a pending
 recheck (certificate, repository, commit), or null. POST a signed {"task":"statement","id":number,"hash":string,
 "passed":boolean,"message":string} to record a validation. The hash binds the exact normalized

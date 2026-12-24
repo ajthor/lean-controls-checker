@@ -1,4 +1,4 @@
-# Compiles one submitted statement. Only `maintenance.yml` calls it, and it uses that workflow's identity.
+# Compiles one submitted statement. The caller passes the encrypted artifact by ID.
 #
 # The statement may still be private, while logs and artifacts of this repository are public. So it
 # travels encrypted, and the key is passed as a secret, which keeps it out of the logs.
@@ -9,6 +9,9 @@ name: statement
 on:
   workflow_call:
     inputs:
+      sealed:
+        type: string
+        required: true
       id:
         type: string
         required: true
@@ -23,6 +26,8 @@ permissions: {}
 
 jobs:
   compile:
+    outputs:
+      verdict: ${{ steps.verdict.outputs.artifact-id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20   # the registry gives the statement out again after 30 minutes
     permissions:
@@ -33,15 +38,16 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
-          name: statement
+          artifact-ids: ${{ inputs.sealed }}
           path: statement
       - name: Compile the statement in the sandbox
         env:
           STATEMENT_KEY: ${{ secrets.key }}
         run: python3 maintenance.py compile
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+      - id: verdict
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
-          name: verdict
+          name: verdict-${{ inputs.id }}-${{ github.run_attempt }}
           path: verdict
           if-no-files-found: error
           retention-days: 1
@@ -59,7 +65,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
-          name: verdict
+          artifact-ids: ${{ needs.compile.outputs.verdict }}
           path: verdict
       - name: Report to the registry
         env:

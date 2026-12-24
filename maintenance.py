@@ -69,15 +69,53 @@ def output(**values):
             print(f"{name}={value}", file=file)
 
 
+def certificate_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r"CERT-[A-Z0-9]+v[0-9]+", value):
+        raise ValueError("Unexpected certificate ID")
+    return value
+
+
+def targets(task, certificate=""):
+    """Only public certificate IDs and numbered queue slots may enter the matrix."""
+    if task == "queue":
+        return ["queue-1"]
+    if task == "recheck":
+        if certificate:
+            return [certificate_id(certificate)]
+        url = os.environ["REGISTRY"] + "/api/certificates/random"
+        with urllib.request.urlopen(url, timeout=30) as response:
+            selected = json.load(response)["id"]
+        return [] if selected is None else [certificate_id(selected)]
+    if task != "nightly":
+        raise ValueError("Unknown maintenance task")
+    batch = request({"task": "nightly"})
+    count, sample = batch["queue"], batch["certificates"]
+    if type(count) is not int or not 0 <= count <= 10 or not isinstance(sample, list) or len(sample) > 5:
+        raise ValueError("Invalid nightly batch")
+    ids = [certificate_id(item) for item in sample]
+    if len(set(ids)) != len(ids):
+        raise ValueError("Duplicate certificate in nightly batch")
+    return [f"queue-{i+1}" for i in range(count)] + ids
+
+
+def plan():
+    selected = targets(os.environ["TASK"], os.environ.get("CERTIFICATE", ""))
+    print(f"Selected {len(selected)} maintenance tasks.")
+    output(targets=json.dumps(selected))
+
+
 def pick():
     """Take the next task. Runs with a token and never with Lean."""
+    target = os.environ.get("TARGET", "queue-1")
+    if not re.fullmatch(r"queue-([1-9]|10)", target):
+        output(certificate=certificate_id(target))
+        return
     job = request({"task": "next"})
     if not job:
         print("Nothing is waiting.")
         return
     if "certificate" in job:
-        if not re.fullmatch("CERT-[A-Z0-9]+v[0-9]+", job["certificate"]):
-            raise ValueError("Unexpected certificate ID")
+        certificate_id(job["certificate"])
         if available(job["repository"], job["commit"]):
             output(certificate=job["certificate"])
         else:
@@ -128,4 +166,4 @@ def report():
 
 
 if __name__ == "__main__":
-    {"pick": pick, "compile": compile_statement, "report": report}[sys.argv[1]]()
+    {"plan": plan, "pick": pick, "compile": compile_statement, "report": report}[sys.argv[1]]()

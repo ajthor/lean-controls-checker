@@ -113,6 +113,7 @@ This compiles the file and checks the types of its propositions and the axioms t
 | [checker.py](checker.py), [checker/](checker/) | The checker. Python standard library only |
 | [certify.yml](.github/workflows/certify.yml) | The workflow that solvers call |
 | [maintenance.yml](.github/workflows/maintenance.yml) | Takes waiting tasks from the registry and repeats the check of published solutions |
+| [maintenance-task.yml](.github/workflows/maintenance-task.yml) | Processes one task within the maintenance run |
 | [statement.yml](.github/workflows/statement.yml) | Compiles a submitted statement for `maintenance.yml` |
 | [scripts/](scripts) | Setup on GitHub's machines. They delete the local Mathlib cache and are not intended for other computers |
 | [examples/](examples) | Two problems with solutions |
@@ -128,13 +129,22 @@ The tests use the project in `workspace`, or the one named in `CHECKER_WORKSPACE
 results only from approved commits of this repository. After a change to `main`, scheduled maintenance
 resumes once the new commit is approved.
 
-The registry's queue is read four times an hour. To read it at once, start it by hand:
+## Nightly maintenance
 
-```bash
-gh workflow run maintenance.yml
-```
+One run is scheduled each day at 07:17 UTC. GitHub may delay or omit a scheduled run.
+The registry selects up to five distinct certified or confirmed certificates at random,
+without replacement within a run. Certificates with a pending recheck are excluded from the
+sample. The same run processes up to ten queued tasks, with submitted statements first,
+then requested rechecks. Excess tasks remain queued.
 
-To recheck one solution, add `-f task=recheck -f certificate=CERT-...v1`.
+At most five tasks run in parallel. Each proof has a separate build, independent kernel
+checks and a signed result. A failed task does not cancel the other tasks.
+
+| Command | Scope |
+|---|---|
+| `gh workflow run maintenance.yml -f task=nightly` | Run the full batch |
+| `gh workflow run maintenance.yml` | Process one queued task |
+| `gh workflow run maintenance.yml -f task=recheck -f certificate=CERT-...v1` | Recheck one certificate |
 
 ## License
 
