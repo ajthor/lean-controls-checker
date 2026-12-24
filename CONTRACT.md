@@ -11,6 +11,9 @@ a "must".
 4. Supporting Lean files must be in the folder `Solution/`.
 5. The Lean files must not be symbolic links.
 
+By default these files are at the top level of the repository. The optional input `path` names another
+folder (see section 4).
+
 Your lakefile, manifest, toolchain and any `Problem.lean` are ignored.
 
 ## 2. `Solution.lean`
@@ -31,9 +34,8 @@ Your lakefile, manifest, toolchain and any `Problem.lean` are ignored.
 
 ### Problems with several parts
 
-1. Each part must be checked in its own run.
-2. For a part named `UpperBound`, the theorem must be named `solution_UpperBound`.
-3. For a part named `UpperBound`, the explanation must be named `SOLUTION_UpperBound.md`.
+1. For a part named `UpperBound`, the theorem must be named `solution_UpperBound`.
+2. For a part named `UpperBound`, the explanation must be named `SOLUTION_UpperBound.md`.
 
 You may solve any of the parts, and one repository may hold several.
 
@@ -64,6 +66,11 @@ It may begin with front matter. Every field is optional:
 | `license` | License of your files | "Not stated" |
 | `ai-use` | AI tools used, and for what | "Not stated" |
 | `paper` | Related papers, for example `arXiv:2612.01234` | None |
+| `formalizers` | Authors of the Lean proof, one name or a list | None |
+| `contribution` | The contribution in one sentence, at most 160 characters | None |
+| `scope` | What the result covers, at most 1500 characters | None |
+| `methods` | One method or a list | None |
+| `archive` | HTTPS link to an archived copy | None |
 | `steps` | Names of the main theorems, in order | The theorems in `Solution.lean` |
 
 Other fields are ignored, and so are steps that the proof does not use. The comment `/-- ... -/` above
@@ -82,10 +89,46 @@ a theorem is shown as its description.
         with:
           problem: 2612.00001v1
 
-For one part of a problem, write `problem: 2612.00009v1/UpperBound`. For several parts, add a job
-for each under its own name.
+For one part of a problem, write `problem: 2612.00009v1/UpperBound`. For several parts
+of the same problem, name the parts separately:
 
-Start it by hand from the Actions tab. There is no key to set up. `id-token: write` lets GitHub sign
+        with:
+          problem: 2612.00009v1
+          parts: UpperBound,LowerBound
+
+The files are compiled once. Each selected part must have its theorem and its explanation. Each part gets its
+own result and certificate, and a part that fails does not affect the others. At most 20 parts may be named.
+
+### Several problems in one repository
+
+Put each solution in its own folder, with its own `Solution.lean`, `SOLUTION.md` and, if needed,
+`Solution/`. Name the folder in the optional input `path`:
+
+    jobs:
+      certify:
+        strategy:
+          fail-fast: false
+          matrix:
+            include:
+              - { problem: 2612.00001v1, path: stable-product }
+              - { problem: 2612.00002v1, path: squares }
+        permissions:
+          contents: read
+          id-token: write
+        uses: ajthor/lean-controls-checker/.github/workflows/certify.yml@<approved commit>
+        with:
+          problem: ${{ matrix.problem }}
+          path: ${{ matrix.path }}
+
+1. `path` must be relative to the top level of the repository. Its parts must consist of letters, digits,
+   `.`, `_` and `-`, and must not begin with `.` or `-`. It must not lead through a symbolic link.
+2. Files outside the folder must not be imported.
+3. A repository must hold at most one solution to each part of a problem.
+
+Each problem gets its own result and certificate. A solution whose Lean files and explanation are
+unchanged keeps its certificate and gets no new version.
+
+Start the workflow by hand from the Actions tab. There is no key to set up. `id-token: write` lets GitHub sign
 the result. It gives no access to your account or repository.
 
 ### Solving a problem that you are posting yourself
@@ -104,5 +147,5 @@ opens, and then has to be public. Afterwards, write the permanent number in the 
 | `rejected` | Something breaks these rules, and the message says what |
 | `error` | The check could not finish, for example for lack of time or memory. This says nothing about your proof |
 
-A pass is published with your explanation. It certifies the Lean statement. Whether that settles the
+A pass is published with the abstract of your explanation. It certifies the Lean statement. Whether that settles the
 original problem is for reviewers to say.

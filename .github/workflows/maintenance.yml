@@ -3,11 +3,12 @@
 # Nothing is kept but the verdict.
 #
 # As in `certify.yml`, `build` runs the solver's code and has no power to report anything.
-name: recheck
+name: maintenance
 
 on:
   schedule:
     - cron: "17 7 * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       certificate:
@@ -22,14 +23,25 @@ env:
 jobs:
   pick:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       certificate: ${{ steps.pick.outputs.certificate }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - id: pick
         env:
           CERTIFICATE: ${{ inputs.certificate }}
+          SCHEDULE: ${{ github.event.schedule }}
         run: |
+          if [[ "$SCHEDULE" == "*/15 * * * *" ]]; then
+            python3 maintenance.py   # gets the sandbox only if there is a statement to check
+            exit
+          fi
           # Empty if the registry has no solutions yet, and then the other jobs are skipped.
           [ -n "$CERTIFICATE" ] || CERTIFICATE=$(curl -sSf "$REGISTRY/api/certificates/random" | jq -r '.id // ""')
           case "$CERTIFICATE" in *[!A-Za-z0-9-]*) echo "error: bad ID" >&2; exit 1 ;; esac
@@ -45,6 +57,7 @@ jobs:
     outputs:
       problem: ${{ steps.certificate.outputs.problem }}
       repository: ${{ steps.certificate.outputs.repository }}
+      path: ${{ steps.certificate.outputs.path }}
       commit: ${{ steps.certificate.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
@@ -63,16 +76,17 @@ jobs:
           ref: ${{ steps.certificate.outputs.commit }}
           path: solution
           persist-credentials: false
-      - name: Get the problem
+      - name: Prepare the build
         env:
           PROBLEM: ${{ steps.certificate.outputs.problem }}
-        run: python3 checker/checker.py fetch --registry "$REGISTRY" --problem "$PROBLEM" --out problem
-      - name: Get Lean and the parts of Mathlib that are needed
-        run: |
-          modules=$(python3 checker/checker.py imports --problem problem --solution solution)
-          checker/scripts/workspace.sh $(jq -r '.lean, .mathlib' problem/problem.json) $modules
+          SOLUTION_PATH: ${{ steps.certificate.outputs.path }}
+        run: bash checker/scripts/prepare.sh solution
       - name: Compile the solution and export its proof
-        run: python3 checker/checker.py build --problem problem --solution solution --out built
+        env:
+          SOLUTION_PATH: ${{ steps.certificate.outputs.path }}
+        run: |
+          python3 checker/checker.py build --problem problem --solution solution \
+            --path "$SOLUTION_PATH" --out built
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: built
@@ -89,22 +103,19 @@ jobs:
     env:
       PROBLEM: ${{ needs.build.outputs.problem }}
       REPOSITORY: ${{ needs.build.outputs.repository }}
+      SOLUTION_PATH: ${{ needs.build.outputs.path }}
       COMMIT: ${{ needs.build.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           path: checker
           persist-credentials: false
-      - name: Get the problem
-        run: python3 checker/checker.py fetch --registry "$REGISTRY" --problem "$PROBLEM" --out problem
       - name: Get Lean and the parts of Mathlib that the problem needs
         run: |
-          modules=$(python3 checker/checker.py imports --problem problem)
-          checker/scripts/workspace.sh $(jq -r '.lean, .mathlib' problem/problem.json) $modules
+          bash checker/scripts/prepare.sh
       - name: Get the sandbox
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bash checker/scripts/sandbox.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
           name: built
@@ -112,7 +123,7 @@ jobs:
       - name: Judge the exported proof with every kernel
         run: |
           python3 checker/checker.py judge --kind recheck --every-kernel --problem problem \
-            --built built --out out --repository "$REPOSITORY" --commit "$COMMIT" \
+            --path "$SOLUTION_PATH" --built built --out out --repository "$REPOSITORY" --commit "$COMMIT" \
             || test -f out/result.json
       - name: Report to the registry
         run: checker/scripts/report.sh "$REGISTRY" out

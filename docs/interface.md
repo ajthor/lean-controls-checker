@@ -30,7 +30,7 @@ question has the one part `Problem`. A problem with several has a name for each,
 most 49 letters and digits. A part is written `2612.00001v1/UpperBound`. The `/Problem` of a single
 question can be left out.
 
-One run of the checker settles one part. The part decides two names in the solver's repository:
+Each part is judged on its own, also when one run covers several. The part decides two names in the solver's repository:
 
 | Part | Theorem | Explanation |
 |---|---|---|
@@ -60,6 +60,7 @@ The body is at most 256 KiB:
       "part": "Problem",
       "problem_sha256": "<64 hex>",
       "repository": "owner/name",
+      "path": "",                            // folder of the solution, "" for the top level
       "commit": "<40 hex>",
       "verdict": "disproved",                // proved | disproved | rejected | error
       "reason": null,                        // a code, for rejected and error
@@ -68,6 +69,7 @@ The body is at most 256 KiB:
       "kernels": ["Lean default"],           // the kernels that accepted the proof
       "proof_sha256": "<64 hex>",            // null unless proved or disproved
       "proof_bytes": 123456,                 // likewise
+      "source_sha256": "<64 hex>",           // the Lean files and the explanation, else null
       "about": {                             // what the solver says, else null
         "title": "...",                      // "" if not stated, like the other texts
         "authors": ["Ada Example"],
@@ -87,8 +89,15 @@ The body is at most 256 KiB:
         }
       ],
       "sandboxed": true,
-      "checker": { "version": "0.1.0", "lean": "v4.37.1", "mathlib": "v4.37.1" }
+      "checker": { "version": "0.2.0", "lean": "v4.37.1", "mathlib": "v4.37.1" }
     }
+
+`path` is relative, at most 200 characters, and has no part that begins with `.` or `-`. File names in
+`steps` are relative to it. `path` and `source_sha256` may be missing, as in results from older
+checkers. That means the top level and an unknown hash.
+
+`source_sha256` hashes the lines `<SHA-256>  <file name>` of the Lean files that `Solution.lean` needs
+and of the explanation, in the order of their names. File names are relative to `path`.
 
 `about` comes from `SOLUTION.md`. The file may begin with front matter between two lines `---`, a small
 part of YAML. Every field is optional, and unknown fields are ignored. `abstract` is the field of that
@@ -115,9 +124,8 @@ which ties the token to this result. The registry must check, in this order, and
 
 1. The signature, against GitHub's published keys, and `iss`, `exp`, `nbf`. Accept only RS256.
 2. `aud` equals the value above, computed from the raw body bytes received.
-3. `job_workflow_ref` names the checker's `certify.yml` (or `recheck.yml` when `kind` is
-   `recheck`) in the checker repository, and `job_workflow_sha` is on the registry's list of
-   approved versions.
+3. Certification requires the checker's `certify.yml` in `job_workflow_ref` and an approved
+   `job_workflow_sha`. A direct recheck uses the maintenance identity described below.
 4. `runner_environment` is `github-hosted`.
 5. For `certify`: `repository_visibility` is `public`, and `repository` and `sha` equal the body's
    `repository` and `commit`. For `recheck`: `repository` is the checker repository itself.
@@ -128,7 +136,8 @@ which ties the token to this result. The registry must check, in this order, and
 
 Answers: `201` with `{"certificate": {...}}` for a
 new certificate, `200` with the same body if this repository, commit, problem version and part
-already have one, `202` with `{"recorded": true}` for `rejected` and `error`, which are never published,
+already have one, or if the solver's latest certificate for them has the same `source_sha256` and is
+valid, `409` if the certificate of this commit is for another `path`, `202` with `{"recorded": true}` for `rejected` and `error`, which are never published,
 `400` for a malformed body, `401` for steps 1 and 2, `403` for steps 3 to 5 and 8, `409` for steps
 6 and 7, `503` if GitHub's keys cannot be read. A retry needs a new token. Errors are `{"error": {"code": "...", "message": "..."}}`.
 
@@ -147,7 +156,7 @@ that gets the later time. A recheck is possible once the certificate is public.
 
 ### Rechecks
 
-A recheck is matched to the certificate with the same problem version, part, repository
+A recheck is matched to the certificate with the same problem version, part, repository, path
 and commit.
 
 | Result of the recheck | Answer | Effect |
@@ -174,7 +183,7 @@ is handed from one job to the next on GitHub and never sent to the registry. `pr
 `proof_bytes` only describe the one that was judged.
 
 `GET /api/certificates/{id}` returns the certificate as JSON. A recheck relies on its fields
-`problem` (as in `2612.00001v1`), `part`, `repository` and `commit`.
+`problem` (as in `2612.00001v1`), `part`, `repository`, `path` and `commit`.
 
 ## Local stand-in for GitHub
 
@@ -183,3 +192,24 @@ signing key and a script that signs a result file with the same claims. The regi
 `ENVIRONMENT` is `local`. It must be impossible to enable in any deployed configuration, and pages
 show a banner while it is on. In local mode only, `sandboxed: false` is accepted too, because the
 sandbox needs Linux.
+
+## Batch certification and maintenance
+
+The optional workflow input `parts` is a comma-separated subset (max 20) of a single problem
+version's declared parts. Omit the /Part suffix when using it. Each part keeps its own explanation,
+export, signature, result and certificate. A failure in one part does not cancel other verdicts.
+The optional about fields `contribution`, `methods`, `scope`, `formalizers`, `archive` are
+respectively a string, string array, string, string array and HTTPS link. Papers also accept
+DOI, ISBN, HTTPS and plain bibliographic text. They are contributor claims.
+
+Direct maintenance runs use the approved checker's workflow_ref and workflow_sha for
+maintenance.yml and must originate in the checker repository. The body-bound authentication
+is the same as for results. A signed POST to /api/maintenance with {"task":"next"} returns
+a screened private submission (id, hash, source, namespace, parts, lean, mathlib), a pending
+recheck (certificate, repository, commit), or null. POST a signed {"task":"statement","id":number,"hash":string,
+"passed":boolean,"message":string} to record a validation. The hash binds the exact normalized
+submission revision, Lean source, namespace, ordered target names and both toolchain releases. No private draft text
+or key belongs in logs, inputs, or artifacts. Rechecks still use POST /api/results.
+A signed {"task":"unavailable","certificate":string} for a leased recheck records an
+unreachable public commit and schedules another attempt after seven days. It leaves the
+mathematical verdict untouched. Rate limits and transport errors are inconclusive.

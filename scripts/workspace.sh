@@ -32,7 +32,7 @@ rev = "$mathlib"
 END
 MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
 # Without a list this would fetch all of Mathlib.
-[ $# -gt 0 ] || { echo "error: no Mathlib modules given" >&2; exit 1; }
+[ $# -gt 0 ] || set -- Mathlib.Tactic.NormNum
 lake exe cache get "$@"
 rm -rf "$HOME/.cache/mathlib"   # the compressed download is no longer needed
 df -h .
