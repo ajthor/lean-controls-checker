@@ -82,8 +82,15 @@ a theorem is shown as its description.
         with:
           problem: 2612.00001v1
 
-For one part of a problem, write `problem: 2612.00009v1/UpperBound`. For several parts, add a job
-for each under its own name.
+For one part of a problem, write `problem: 2612.00009v1/UpperBound`. For several parts of the same statement use one job with these inputs.
+
+        with:
+          problem: 2612.00009v1
+          parts: UpperBound,LowerBound
+
+The build compiles once. Supply the theorem and explanation for each selected part. Each gets its own certificate if it passes. A failed part leaves the other results intact.
+
+Optional explanation fields include `formalizers` and `methods` as lists, `contribution` and `scope` as text and `archive` as an HTTPS link. Credit the original result separately in the paper references. These descriptions are supplied by the author.
 
 Start it by hand from the Actions tab. There is no key to set up. `id-token: write` lets GitHub sign
 the result. It gives no access to your account or repository.

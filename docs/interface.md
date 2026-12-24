@@ -115,9 +115,8 @@ which ties the token to this result. The registry must check, in this order, and
 
 1. The signature, against GitHub's published keys, and `iss`, `exp`, `nbf`. Accept only RS256.
 2. `aud` equals the value above, computed from the raw body bytes received.
-3. `job_workflow_ref` names the checker's `certify.yml` (or `recheck.yml` when `kind` is
-   `recheck`) in the checker repository, and `job_workflow_sha` is on the registry's list of
-   approved versions.
+3. Certification requires the checker's `certify.yml` in `job_workflow_ref` and an approved
+   `job_workflow_sha`. A direct recheck uses the maintenance identity described below.
 4. `runner_environment` is `github-hosted`.
 5. For `certify`: `repository_visibility` is `public`, and `repository` and `sha` equal the body's
    `repository` and `commit`. For `recheck`: `repository` is the checker repository itself.
@@ -183,3 +182,24 @@ signing key and a script that signs a result file with the same claims. The regi
 `ENVIRONMENT` is `local`. It must be impossible to enable in any deployed configuration, and pages
 show a banner while it is on. In local mode only, `sandboxed: false` is accepted too, because the
 sandbox needs Linux.
+
+## Batch certification and maintenance
+
+The optional workflow input `parts` is a comma-separated subset (max 20) of a single problem
+version's declared parts. Omit the /Part suffix when using it. Each part keeps its own explanation,
+export, signature, result and certificate. A failure in one part does not cancel other verdicts.
+The optional about fields `contribution`, `methods`, `scope`, `formalizers`, `archive` are
+respectively a string, string array, string, string array and HTTPS link. Papers also accept
+DOI, ISBN, HTTPS and plain bibliographic text. They are contributor claims.
+
+Direct maintenance runs use the approved checker's workflow_ref and workflow_sha for
+maintenance.yml and must originate in the checker repository. The body-bound authentication
+is the same as for results. A signed POST to /api/maintenance with {"task":"next"} returns
+a screened private submission (id, hash, source, namespace, parts, lean, mathlib), a pending
+recheck (certificate, repository, commit), or null. POST a signed {"task":"statement","id":number,"hash":string,
+"passed":boolean,"message":string} to record a validation. The hash binds the exact normalized
+submission revision, Lean source, namespace, ordered target names and both toolchain releases. No private draft text
+or key belongs in logs, inputs, or artifacts. Rechecks still use POST /api/results.
+A signed {"task":"unavailable","certificate":string} for a leased recheck records an
+unreachable public commit and schedules another attempt after seven days. It leaves the
+mathematical verdict untouched. Rate limits and transport errors are inconclusive.

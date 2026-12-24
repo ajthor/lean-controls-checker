@@ -17,10 +17,10 @@ The work is split in two so that a solver's code never runs next to the part tha
 | File | Purpose |
 |---|---|
 | [CONTRACT.md](CONTRACT.md) | What a solver has to provide |
-| [checker.py](checker.py) | The checker. Python 3.9 or later, standard library only |
+| [checker.py](checker.py) | Command line entry point for [checker/](checker/). Python 3.9 or later, standard library only |
 | [docs/interface.md](docs/interface.md) | What the checker and the registry exchange |
 | [.github/workflows/certify.yml](.github/workflows/certify.yml) | The workflow solvers call |
-| [.github/workflows/recheck.yml](.github/workflows/recheck.yml) | Clones a published solution and checks it again, on demand or at random each night |
+| [.github/workflows/maintenance.yml](.github/workflows/maintenance.yml) | Checks candidate statements and replays published solutions |
 | [scripts/](scripts) | Installs Lean and the needed parts of Mathlib, reports a result |
 | [examples/](examples) | Two demonstration problems with solutions |
 | [tests/](tests/test_checker.py) | Honest solutions and known ways to cheat |
@@ -41,8 +41,14 @@ Building runs the solution's code, so only check code you trust this way.
 
     python3 -m unittest discover -s tests
 
+Check a question before posting it. This compiles a trusted local file and checks its proposition signatures and axiom dependencies. It requires no solution.
+
+    python3 checker.py statement --problem Problem.lean
+
+For several parts in one build, use `--parts A,B` instead of `--part A`. Each selected part gets a separate verdict in `out/<part>/result.json`. A module compilation failure affects the entire build. A missing theorem or explanation affects only that part. The hosted workflow reports every available verdict before failing the run.
+
 ## Not done yet
 
 - The workflows report to a test site, whose records may be removed. A real registry does not exist yet.
-- There is no `statement.yml`, which will check newly posted problems.
+- The scheduled maintenance workflow needs an approved commit in the registry before it can pick up statement checks.
 - No license has been chosen.
