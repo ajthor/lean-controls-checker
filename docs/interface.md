@@ -103,10 +103,10 @@ and of the explanation, in the order of their names. File names are relative to 
 part of YAML. Every field is optional, and unknown fields are ignored. `abstract` is the field of that
 name, or else the first paragraph. The full text and the Lean files are never sent.
 
-`steps` holds the theorems that the front matter names under `steps`, or else those that
-`Solution.lean` states and the proof uses. It has at most 20 entries and always includes the final
-theorem. `uses`
-is computed from the exported proof, also through theorems that are not steps. `source` and `doc` are
+`steps` holds the theorems that the front matter names under `steps`, at most 20. Otherwise it is an
+outline of at most 12 theorems from any of the solver's files: those closest to the final theorem with
+the most of the proof behind them, preferring theorems with a comment. The final theorem is always the
+last one, and each theorem comes after those it uses. `uses` is computed from the exported proof, also through theorems that are not steps. `source` and `doc` are
 at most 2000 characters each and only show readers what the file says.
 
 Reason codes: `missing_file`, `bad_explanation`, `build_failed`, `wrong_statement`,

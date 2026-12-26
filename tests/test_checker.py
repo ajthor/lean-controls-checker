@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import checker  # noqa: E402
+from checker import describe  # noqa: E402
 PRODUCT = ROOT / "examples/problems/2612.00001/v1"
 SQUARE = ROOT / "examples/problems/2612.00002/v1"
 PARTS = ROOT / "tests/parts/v1"
@@ -243,6 +244,16 @@ class Inputs(unittest.TestCase):
                  ("solution", ["stable_of_sq"], "Two matrices that square to zero can have a "
                   "product that grows by 4 at every step.")],
                 [(s["name"], s["uses"], s["doc"]) for s in result["steps"]], result["message"])
+
+    def test_outline_follows_the_proof_and_prefers_explained_theorems(self):
+        uses = {"base": [], "aside": [], "lemma": ["base"], "pass": ["lemma"], "bare": [],
+                "main": ["pass", "bare"], "end": ["main"]}
+        self.assertEqual(["base", "lemma", "bare", "main", "end"],
+                         describe.outline(uses, "end", {"base", "lemma", "main"}))
+        self.assertEqual(["lemma", "bare"], describe.reached(uses, "main", ["base", "lemma", "bare", "main"]))
+        many = {f"t{i}": [] for i in range(40)}
+        steps = describe.outline({**many, "end": list(many)}, "end", {"t30"})
+        self.assertEqual((12, "end", True), (len(steps), steps[-1], "t30" in steps))
 
     def test_front_matter(self):
         fields, body = checker.front_matter(

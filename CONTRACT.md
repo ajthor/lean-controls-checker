@@ -71,10 +71,14 @@ It may begin with front matter. Every field is optional:
 | `scope` | What the result covers, at most 1500 characters | None |
 | `methods` | One method or a list | None |
 | `archive` | HTTPS link to an archived copy | None |
-| `steps` | Names of the main theorems, in order | The theorems in `Solution.lean` |
+| `steps` | Names of the main theorems, in order | An outline of up to 12 theorems |
 
 Other fields are ignored, and so are steps that the proof does not use. The comment `/-- ... -/` above
 a theorem is shown as its description.
+
+Without `steps`, the checker follows the proof from the final theorem through all Lean files of the
+solution. It lists the theorems closest to the result with the most of the proof behind them, and prefers
+those with a comment. A comment on each main theorem therefore makes the outline readable.
 
 ## 4. `.github/workflows/certify.yml`
 

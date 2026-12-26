@@ -1,11 +1,12 @@
 """Presentation metadata from the explanation, source and proof graph."""
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 
-from .problem import (MAX_ABSTRACT_CHARS, MAX_EXPLANATION_BYTES, MAX_STEP_CHARS, MAX_STEPS,
-                      Rejected, sha256, solver_files, without_comments)
+from .problem import (MAX_ABSTRACT_CHARS, MAX_EXPLANATION_BYTES, MAX_OUTLINE, MAX_STEP_CHARS,
+                      MAX_STEPS, Rejected, sha256, solver_files, without_comments)
 
 def read_export(proof, steps):
     """Which of `steps` are theorems in the export, and which other steps each one rests on, directly
@@ -145,7 +146,7 @@ def abstract(fields, body):
 
 def describe(problem, solution, proof):
     """What the registry shows about a solution: an abstract with a few facts, and the steps of the
-    proof, which are the theorems the solver chose or else those that Solution.lean states. The full
+    proof, which are the theorems the solver chose or else the main ones behind the final theorem. The full
     texts stay in the solver's repository. Checks the form of the explanation only, since no program
     can tell whether it is right."""
     file = problem.explanation
@@ -187,12 +188,51 @@ def describe(problem, solution, proof):
 
 
 def proof_steps(solution, proof, problem, fields):
+    """The steps that the author names, or else an outline of the whole proof."""
     sources = find_sources(solution)
-    for steps in fields.get("steps", []), [s for s in sources if sources[s]["file"] == "Solution.lean"]:
-        uses = read_export(proof, list(dict.fromkeys([*steps, problem.theorem])))
-        if len(uses) > 1:
-            break
-    steps = [s for s in dict.fromkeys([*steps, problem.theorem]) if s in uses][-MAX_STEPS:]
+    final, named = problem.theorem, fields.get("steps", [])
+    uses = read_export(proof, list(dict.fromkeys([*named, final]))) if named else {}
+    if len(uses) > 1:
+        steps = [s for s in dict.fromkeys([*named, final]) if s in uses][-MAX_STEPS:]
+    else:
+        uses = read_export(proof, list(dict.fromkeys([*sources, final])))
+        steps = outline(uses, final, {s for s in sources if sources[s]["doc"]})
+        uses = {s: reached(uses, s, steps) for s in steps}
     nowhere = {"file": None, "line": None, "source": None, "doc": None}
-    return [{"name": s, "uses": [u for u in uses[s] if u in steps],
-                   **sources.get(s, nowhere)} for s in steps]
+    return [{"name": s, "uses": [u for u in uses[s] if u in steps], **sources.get(s, nowhere)}
+            for s in steps]
+
+
+def reached(uses, start, steps):
+    """Which of `steps` the theorem `start` rests on, directly or through theorems that are no steps."""
+    found, seen, left = [], {start}, [start]
+    while left:
+        for name in uses[left.pop()]:
+            if name not in seen:
+                seen.add(name)
+                (found if name in steps else left).append(name)
+    return [s for s in steps if s in found]
+
+
+def outline(uses, final, explained):
+    """The main theorems of a proof, each after those it uses. A theorem counts for more if it is
+    close to the final one and if much of the proof is behind it, and for less without a comment."""
+    depth, left = {final: 0}, [final]
+    for name in left:
+        for used in uses.get(name, []):
+            if used not in depth:
+                depth[used] = depth[name] + 1
+                left.append(used)
+
+    def weight(name):
+        behind, left = {name}, [name]
+        for one in left:
+            new = [u for u in uses[one] if u not in behind]
+            behind.update(new)
+            left.extend(new)
+        return math.log2(len(behind)) - depth[name] - (0 if name in explained else 3)
+
+    # A theorem that only passes on another one, without a comment, tells a reader nothing.
+    others = [s for s in uses if s in depth and s != final and (s in explained or len(uses[s]) != 1)]
+    chosen = {final, *sorted(others, key=weight, reverse=True)[:MAX_OUTLINE - 1]}
+    return [s for s in uses if s in chosen]

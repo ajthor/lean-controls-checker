@@ -34,6 +34,7 @@ MAX_SOURCE_BYTES = 20 * 1024 * 1024
 MAX_EXPLANATION_BYTES = 200 * 1024
 MAX_ABSTRACT_CHARS = 2000
 MAX_STEPS = 20
+MAX_OUTLINE = 12
 MAX_STEP_CHARS = 2000
 REASONS = ["missing_file", "bad_explanation", "build_failed", "wrong_statement", "forbidden_axiom",
            "kernel_rejected", "out_of_time", "out_of_memory", "internal"]
